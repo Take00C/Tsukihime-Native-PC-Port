@@ -195,7 +195,7 @@ SkiaSharp 2.88.9 and HarfBuzzSharp 8.3.1.1 render and shape its text. Their MIT 
 
 MicroCom.Runtime 0.11.0 (https://github.com/kekekeks/MicroCom) is MIT, Copyright (c) 2021 Nikita Tsukanov.
 Tmds.DBus.Protocol 0.21.3 (https://github.com/tmds/Tmds.DBus) is MIT, Copyright 2006 Alp Toker; Copyright 2010 Other Contributors; Copyright 2016 Tom Deseyn.
-Their exact notices are in `licenses/MicroCom-MIT.txt` and `licenses/Tmds-DBus-MIT.txt`.
+Their exact notices are in `licenses/MicroCom-MIT.txt` and, on Linux, `licenses/Tmds-DBus-MIT.txt` (macOS uses `Avalonia.Native` and does not include `Tmds.DBus.Protocol`).
 
 The MIT License (MIT)
 

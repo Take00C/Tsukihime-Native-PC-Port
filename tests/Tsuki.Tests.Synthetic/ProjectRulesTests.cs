@@ -116,6 +116,25 @@ public sealed partial class ProjectRulesTests
     }
 
     [Fact]
+    public void UnixLauncherSelectsOnlyTargetPlatformAvaloniaBackend()
+    {
+        // GitHub issue #17: Avalonia.Desktop pulls Avalonia.Win32 and both Unix backends into TsukihimeLauncher.deps.json and the published folder on every OS.
+        var project = Repo.Projects().Single(p => p.Name == UnixLauncher);
+        Assert.DoesNotContain("Avalonia.Desktop", project.PackageReferences);
+        Assert.DoesNotContain(project.PackageReferences, p => p.StartsWith("Avalonia.Win32", StringComparison.OrdinalIgnoreCase));
+        XElement x11 = Assert.Single(project.ItemElements("PackageReference"), e => (string?)e.Attribute("Include") == "Avalonia.X11");
+        XElement mac = Assert.Single(project.ItemElements("PackageReference"), e => (string?)e.Attribute("Include") == "Avalonia.Native");
+        string x11Condition = (string?)x11.Attribute("Condition") ?? (string?)x11.Parent?.Attribute("Condition") ?? string.Empty;
+        string macCondition = (string?)mac.Attribute("Condition") ?? (string?)mac.Parent?.Attribute("Condition") ?? string.Empty;
+        Assert.Contains("StartsWith('linux-')", x11Condition, StringComparison.Ordinal);
+        Assert.Contains("IsOSPlatform('Linux')", x11Condition, StringComparison.Ordinal);
+        Assert.DoesNotContain("osx", x11Condition, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("StartsWith('osx-')", macCondition, StringComparison.Ordinal);
+        Assert.Contains("IsOSPlatform('OSX')", macCondition, StringComparison.Ordinal);
+        Assert.DoesNotContain("linux", macCondition, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void ProjectReferencesFollowArchitecture31()
     {
         var violations = ReferenceViolations(Repo.Projects());

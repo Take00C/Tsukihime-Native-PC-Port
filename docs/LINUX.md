@@ -40,7 +40,7 @@ cd Tsukihime-vX.Y.Z-linux-x64
 ./TsukihimeLauncher
 ```
 
-Keep the entire extracted folder together, including its libraries and `licenses/`.
+Keep the entire extracted folder together, including its `.dll`, `.so` and `.json` files and `licenses/`: in .NET, managed assemblies use the `.dll` extension on Linux as well, and both programs load them from their own folder.
 Choose the game folder on the launcher's **Game files** page. Alternatively, start the player directly with
 `./Tsukihime --game /path/to/CUSA47999` or set `TSUKI_GAME_DIR`.
 Close the game before using the launcher's update button; it verifies, installs and restarts into the new release.

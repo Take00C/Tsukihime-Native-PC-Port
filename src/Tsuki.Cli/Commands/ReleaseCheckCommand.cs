@@ -64,6 +64,10 @@ public static partial class ReleaseCheck
             crescentIcns ??= ReleaseCheckCommand.DefaultMacIcns();
             ReleaseRules.CheckMacFolder(folder, null, crescentIcns, null, problems, notes);
         }
+        else if (File.Exists(Path.Combine(folder, Programs[0] + ".exe")))
+        {
+            ReleaseRules.CheckWindowsFolder(folder, problems);
+        }
 
         IReadOnlyList<IconFrame> crescent = FaceIcon.DecodeIco(crescentIco);
         if (crescent.Count == 0)

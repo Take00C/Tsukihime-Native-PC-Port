@@ -173,7 +173,7 @@ For self-contained publishes, `Tsuki.Distribution.targets` takes `licenses/dotne
 Windows WPF runtime notices must also remain in the published folder. Check the actual pack version and
 contents; the binding notices alone do not replace runtime dependency notices.
 
-Unix publishes also include Avalonia's MIT notice, the SkiaSharp, HarfBuzzSharp, MicroCom and Tmds.DBus MIT notices, and
+Unix publishes also include Avalonia's MIT notice, the SkiaSharp, HarfBuzzSharp and MicroCom MIT notices, Tmds.DBus's MIT notice on Linux, and
 `licenses/SkiaSharp-THIRD-PARTY-NOTICES.txt` from the restored SkiaSharp 2.88.9 package. The Windows launcher does not use Avalonia.
 
 With the ReadyToRun publish of section 4.2, the launcher adds about 13.5 MB to the Linux tar.gz (about 33 MB unpacked).

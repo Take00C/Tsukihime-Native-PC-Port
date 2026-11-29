@@ -319,22 +319,71 @@ public sealed class ReleaseCheckTests : IDisposable
     [Fact]
     public void TheRequiredLicencesArePinned()
     {
-        // review K48 tests-docs-12: the fixtures are built from these lists, so the lists themselves are pinned, and every notice the launcher publishes is in both
+        // review K48 tests-docs-12: the fixtures are built from these lists, so the lists themselves are pinned, and every notice the launcher publishes is in its OS list
         string[] common =
         [
             "licenses/FFmpeg-SOURCE.txt", "licenses/SDL3-zlib.txt", "licenses/knife-MPL-2.0.txt", "licenses/LICENSE.txt", "licenses/THIRD_PARTY.md",
             "licenses/Avalonia-MIT.txt", "licenses/SkiaSharp-LICENSE.txt", "licenses/HarfBuzzSharp-LICENSE.txt", "licenses/SkiaSharp-THIRD-PARTY-NOTICES.txt",
-            "licenses/MicroCom-MIT.txt", "licenses/Tmds-DBus-MIT.txt", "licenses/dotnet-LICENSE.txt", "licenses/dotnet-THIRD-PARTY-NOTICES.txt",
+            "licenses/MicroCom-MIT.txt", "licenses/dotnet-LICENSE.txt", "licenses/dotnet-THIRD-PARTY-NOTICES.txt",
         ];
-        string[] linux = [.. common, "licenses/FFmpeg-LGPL.txt", "licenses/FFmpeg-GPL-3.0.txt", "LINUX.md"];
+        string[] linux = [.. common, "licenses/Tmds-DBus-MIT.txt", "licenses/FFmpeg-LGPL.txt", "licenses/FFmpeg-GPL-3.0.txt", "LINUX.md"];
         string[] mac = [.. common, "licenses/FFmpeg-LGPL-2.1.txt", "licenses/FFmpeg-LICENSE.md", "MACOS.md"];
         Assert.Equal(linux.Order(StringComparer.Ordinal), ReleaseRules.LinuxLicences.Order(StringComparer.Ordinal));
         Assert.Equal(mac.Order(StringComparer.Ordinal), ReleaseRules.MacLicences.Order(StringComparer.Ordinal));
-        string project = File.ReadAllText(Path.Combine(RepoRoot(), "src", "Tsuki.Launcher.Avalonia", "Tsuki.Launcher.Avalonia.csproj"));
-        string[] published = [.. System.Text.RegularExpressions.Regex.Matches(project, "Link=\"(licenses\\\\[^\"]+)\"").Select(m => m.Groups[1].Value.Replace('\\', '/'))];
-        Assert.NotEmpty(published);
-        Assert.Subset(ReleaseRules.LinuxLicences.ToHashSet(StringComparer.Ordinal), published.ToHashSet(StringComparer.Ordinal));
-        Assert.Subset(ReleaseRules.MacLicences.ToHashSet(StringComparer.Ordinal), published.ToHashSet(StringComparer.Ordinal));
+        var xml = System.Xml.Linq.XDocument.Load(Path.Combine(RepoRoot(), "src", "Tsuki.Launcher.Avalonia", "Tsuki.Launcher.Avalonia.csproj"));
+        var items = xml.Descendants("None")
+            .Select(e => (Link: ((string?)e.Attribute("Link"))?.Replace('\\', '/'), Condition: (string?)e.Attribute("Condition") ?? (string?)e.Parent?.Attribute("Condition") ?? string.Empty))
+            .Where(i => i.Link?.StartsWith("licenses/", StringComparison.Ordinal) == true)
+            .ToList();
+        Assert.NotEmpty(items);
+        string[] publishedCommon = [.. items.Where(i => i.Condition.Length == 0).Select(i => i.Link!)];
+        string[] publishedLinux = [.. items.Where(i => i.Condition.Length == 0 || i.Condition.Contains("linux-", StringComparison.Ordinal)).Select(i => i.Link!)];
+        Assert.NotEmpty(publishedCommon);
+        Assert.Contains("licenses/Tmds-DBus-MIT.txt", publishedLinux);
+        Assert.DoesNotContain("licenses/Tmds-DBus-MIT.txt", publishedCommon);
+        Assert.Subset(ReleaseRules.LinuxLicences.ToHashSet(StringComparer.Ordinal), publishedLinux.ToHashSet(StringComparer.Ordinal));
+        Assert.Subset(ReleaseRules.MacLicences.ToHashSet(StringComparer.Ordinal), publishedCommon.ToHashSet(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("Avalonia.Desktop.dll", "is a Windows or macOS Avalonia library in the Linux folder")]
+    [InlineData("Avalonia.Win32.dll", "is a Windows or macOS Avalonia library in the Linux folder")]
+    [InlineData("Avalonia.Win32.Automation.dll", "is a Windows or macOS Avalonia library in the Linux folder")]
+    [InlineData("Avalonia.Native.dll", "is a Windows or macOS Avalonia library in the Linux folder")]
+    [InlineData("SDL3.dll", "is a Windows native library in the Linux folder")]
+    [InlineData("avcodec-63.dll", "is a Windows native library in the Linux folder")]
+    [InlineData("libSDL3.dylib", "is a macOS library in the Linux folder")]
+    public void ALinuxPublishWithAnotherPlatformsLibraryIsRefused(string file, string expected)
+    {
+        // GitHub issue #17: cross-OS UI backends and native libraries must not ship in the Linux folder
+        string folder = LinuxRelease.Folder(_root, "foreign-linux-" + file);
+        File.WriteAllBytes(Path.Combine(folder, file), [0x4D, 0x5A]);
+        ReleaseCheckResult result = ReleaseCheck.Run(folder, _crescent);
+        Assert.False(result.Ok);
+        Assert.Contains(expected, Assert.Single(result.Problems), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("libSDL3.so", "is a Linux shared object in the Windows release")]
+    [InlineData("libavcodec.so.63", "is a Linux shared object in the Windows release")]
+    [InlineData("libSDL3.dylib", "is a macOS library in the Windows release")]
+    [InlineData("Avalonia.Base.dll", "is a Unix launcher library in the Windows release")]
+    [InlineData("SkiaSharp.dll", "is a Unix launcher library in the Windows release")]
+    [InlineData("Tmds.DBus.Protocol.dll", "is a Unix launcher library in the Windows release")]
+    public void AWindowsReleaseRefusesUnixAndMacLibraries(string file, string expected)
+    {
+        Assert.Contains(expected, ReleaseRules.ForeignWindowsFileProblem(file) ?? string.Empty, StringComparison.Ordinal);
+        Assert.Null(ReleaseRules.ForeignWindowsFileProblem("SDL3.dll"));
+        Assert.Null(ReleaseRules.ForeignWindowsFileProblem("avcodec-63.dll"));
+        Assert.Null(ReleaseRules.ForeignWindowsFileProblem("TsukihimeLauncher.dll"));
+        if (OperatingSystem.IsWindows())
+        {
+            string folder = NormalFolder("foreign-win-" + file);
+            File.WriteAllBytes(Path.Combine(folder, file), [0x4D, 0x5A]);
+            ReleaseCheckResult result = ReleaseCheck.Run(folder, _crescent);
+            Assert.False(result.Ok);
+            Assert.Contains(expected, Assert.Single(result.Problems), StringComparison.Ordinal);
+        }
     }
 
     [Fact]

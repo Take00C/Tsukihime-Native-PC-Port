@@ -80,7 +80,7 @@ internal static class Program
         {
             model.Log.Write("launcher: another launcher holds " + Path.Combine(options.DataDirectory, UnixLauncherLock.FileName) + "; this one only says so");
             UnixLauncherApp.AlreadyOpen = true;
-            return AppBuilder.Configure<UnixLauncherApp>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+            return DesktopBuilder().StartWithClassicDesktopLifetime(args);
         }
 
         using (held)
@@ -113,13 +113,28 @@ internal static class Program
     }
 
     /// <summary>
+    /// The windowing backend of this build's target OS (Linux X11 or macOS AppKit, without Avalonia.Desktop pulling Windows and the other Unix backend into
+    /// TsukihimeLauncher.deps.json; headless when built on Windows for Tsuki.Tests.Avalonia).
+    /// </summary>
+    internal static AppBuilder DesktopBuilder() =>
+        AppBuilder.Configure<UnixLauncherApp>()
+#if TSUKI_AVALONIA_X11
+            .UseX11()
+#elif TSUKI_AVALONIA_NATIVE
+            .UseAvaloniaNative()
+#else
+            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
+#endif
+            .UseSkia();
+
+    /// <summary>
     /// The window's AppBuilder: the real platform, or the headless one for --window-smoke. The crash hook goes in once Avalonia is set up: a Dispatcher.UIThread
     /// first used before that belongs to no platform, and the main loop then cannot start (every start crashed that way before this was split out).
     /// </summary>
     internal static AppBuilder WindowBuilder(UnixLauncherModel model, bool headless) =>
         (headless
             ? AppBuilder.Configure<UnixLauncherApp>().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia()
-            : AppBuilder.Configure<UnixLauncherApp>().UsePlatformDetect())
+            : DesktopBuilder())
         .AfterSetup(_ => HookCrashes(model));
 
     /// <summary>

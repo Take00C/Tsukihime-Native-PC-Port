@@ -227,9 +227,15 @@ public sealed partial class ReleaseSumsCommand : ICliCommand
             {
                 // the rules see the path inside the publish folder, as release-check and the tar check do: the README's logo sits under the zip's one folder
                 string rel = e.FullName.Replace('\\', '/');
-                if (ReleaseRules.Forbidden(rel.StartsWith(top, StringComparison.OrdinalIgnoreCase) ? rel[top.Length..] : rel) is { } forbidden)
+                string inner = rel.StartsWith(top, StringComparison.OrdinalIgnoreCase) ? rel[top.Length..] : rel;
+                if (ReleaseRules.Forbidden(inner) is { } forbidden)
                 {
                     problems.Add($"{name}: {forbidden}");
+                }
+
+                if (ReleaseRules.ForeignWindowsFileProblem(inner) is { } foreign)
+                {
+                    problems.Add($"{name}: {foreign}");
                 }
             }
 

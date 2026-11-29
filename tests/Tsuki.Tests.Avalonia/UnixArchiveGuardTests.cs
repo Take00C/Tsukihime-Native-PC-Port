@@ -435,7 +435,7 @@ public sealed class UnixArchiveGuardTests : IDisposable
     }
 
     [Theory]
-    [InlineData("licence", "Contents/Resources/licenses/Tmds-DBus-MIT.txt is missing from the Mac release")]
+    [InlineData("licence", "Contents/Resources/licenses/MicroCom-MIT.txt is missing from the Mac release")]
     [InlineData("ffmpeg", "Contents/MacOS/libavcodec.63.dylib is missing")]
     [InlineData("identifier", "has apphost signature identifier Tsukihime-55554944")]
     [InlineData("minimum", "LSMinimumSystemVersion=15.4, expected 15.0")]
@@ -456,7 +456,7 @@ public sealed class UnixArchiveGuardTests : IDisposable
             string macos = Path.Combine(app, "Contents", "MacOS");
             switch (what)
             {
-                case "licence": File.Delete(Path.Combine(app, "Contents", "Resources", "licenses", "Tmds-DBus-MIT.txt")); break;
+                case "licence": File.Delete(Path.Combine(app, "Contents", "Resources", "licenses", "MicroCom-MIT.txt")); break;
                 case "ffmpeg": File.Move(Path.Combine(macos, "libavcodec.63.dylib"), Path.Combine(macos, "libavcodec.64.dylib")); break;
                 case "identifier": File.WriteAllBytes(Path.Combine(macos, "Tsukihime"), MacRelease.MachO("arm64", 2, signatureIdentifier: "Tsukihime-55554944a1b2c3d4")); break;
                 case "minimum": File.WriteAllText(Path.Combine(app, "Contents", "Info.plist"), MacRelease.Plist(Version.ToString()).Replace(">15.0<", ">15.4<", StringComparison.Ordinal)); break;

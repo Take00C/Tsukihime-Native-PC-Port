@@ -114,6 +114,12 @@ public sealed class MacReleaseTests : IDisposable
     [InlineData("developer", "Tsuki.DevBridge.dll is a developer program")]
     [InlineData("skia", "Contents/MacOS/libSkiaSharp.dylib is missing: it comes with the launcher; publish src/Tsuki.Launcher.Avalonia")]
     [InlineData("sdl", "Contents/MacOS/libSDL3.dylib is missing: the Mac release bundles SDL and FFmpeg 9")]
+    [InlineData("avalonia win32", "Avalonia.Win32.dll is a Windows or Linux launcher library in Tsukihime.app")]
+    [InlineData("avalonia x11", "Avalonia.X11.dll is a Windows or Linux launcher library in Tsukihime.app")]
+    [InlineData("avalonia desktop", "Avalonia.Desktop.dll is a Windows or Linux launcher library in Tsukihime.app")]
+    [InlineData("dbus", "Tmds.DBus.Protocol.dll is a Windows or Linux launcher library in Tsukihime.app")]
+    [InlineData("linux so", "libSDL3.so is a Linux shared object in Tsukihime.app")]
+    [InlineData("windows dll", "SDL3.dll is a Windows native library in Tsukihime.app")]
     public void AnIncompleteOrForbiddenMacAppIsRefused(string what, string expected)
     {
         string app = MacRelease.Folder(_root, name: "bad-" + what.Replace(' ', '-'));
@@ -202,6 +208,24 @@ public sealed class MacReleaseTests : IDisposable
                 break;
             case "sdl":
                 File.Delete(Path.Combine(macos, "libSDL3.dylib"));
+                break;
+            case "avalonia win32":
+                File.WriteAllBytes(Path.Combine(macos, "Avalonia.Win32.dll"), [0x4D, 0x5A]);
+                break;
+            case "avalonia x11":
+                File.WriteAllBytes(Path.Combine(macos, "Avalonia.X11.dll"), [0x4D, 0x5A]);
+                break;
+            case "avalonia desktop":
+                File.WriteAllBytes(Path.Combine(macos, "Avalonia.Desktop.dll"), [0x4D, 0x5A]);
+                break;
+            case "dbus":
+                File.WriteAllBytes(Path.Combine(macos, "Tmds.DBus.Protocol.dll"), [0x4D, 0x5A]);
+                break;
+            case "linux so":
+                File.WriteAllBytes(Path.Combine(macos, "libSDL3.so"), [0x7F, (byte)'E', (byte)'L', (byte)'F']);
+                break;
+            case "windows dll":
+                File.WriteAllBytes(Path.Combine(macos, "SDL3.dll"), [0x4D, 0x5A]);
                 break;
             default:
                 File.WriteAllBytes(Path.Combine(macos, "createdump.exe"), [0x4D, 0x5A]);

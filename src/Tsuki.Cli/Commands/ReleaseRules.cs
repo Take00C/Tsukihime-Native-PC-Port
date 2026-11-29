@@ -720,9 +720,12 @@ public static partial class ReleaseRules
             problems.Add($"{Path.GetFileName(gpl)} is FFmpeg's GPL-only post-processing library: not an LGPL build");
         }
 
-        foreach (string windows in Directory.EnumerateFiles(folder, "*.exe", SearchOption.AllDirectories))
+        foreach (string file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
         {
-            problems.Add($"{Path.GetRelativePath(folder, windows)} is a Windows program in the Linux folder");
+            if (ForeignLinuxFileProblem(Path.GetRelativePath(folder, file)) is { } foreign)
+            {
+                problems.Add(foreign);
+            }
         }
 
         foreach (string licence in LinuxLicences)
@@ -748,4 +751,85 @@ public static partial class ReleaseRules
             }
         }
     }
+
+    /// <summary>Why <paramref name="relativePath"/> is a program or library of another OS in a Linux publish folder, or null (GitHub issue #17).</summary>
+    public static string? ForeignLinuxFileProblem(string relativePath)
+    {
+        ArgumentNullException.ThrowIfNull(relativePath);
+        string name = Path.GetFileName(relativePath);
+        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"{relativePath} is a Windows program in the Linux folder";
+        }
+
+        if (name.EndsWith(".dylib", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"{relativePath} is a macOS library in the Linux folder";
+        }
+
+        if (IsWindowsNativeDll(name))
+        {
+            return $"{relativePath} is a Windows native library in the Linux folder";
+        }
+
+        if (name.Equals("Avalonia.Desktop.dll", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Avalonia.Win32.dll", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("Avalonia.Win32.", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Avalonia.Native.dll", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("Avalonia.Native.", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"{relativePath} is a Windows or macOS Avalonia library in the Linux folder; reference Avalonia.X11 instead of Avalonia.Desktop";
+        }
+
+        return null;
+    }
+
+    /// <summary>Why <paramref name="relativePath"/> is a library of another OS in a Windows release folder or zip, or null (GitHub issue #17).</summary>
+    public static string? ForeignWindowsFileProblem(string relativePath)
+    {
+        ArgumentNullException.ThrowIfNull(relativePath);
+        string name = Path.GetFileName(relativePath.Replace('\\', '/'));
+        if (SharedObject().IsMatch(name))
+        {
+            return $"{relativePath} is a Linux shared object in the Windows release";
+        }
+
+        if (name.EndsWith(".dylib", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"{relativePath} is a macOS library in the Windows release";
+        }
+
+        if (name.Equals("Avalonia.dll", StringComparison.OrdinalIgnoreCase)
+            || (name.StartsWith("Avalonia.", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            || name.Equals("SkiaSharp.dll", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("HarfBuzzSharp.dll", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("MicroCom.Runtime.dll", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Tmds.DBus.Protocol.dll", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"{relativePath} is a Unix launcher library in the Windows release; publish src/Tsuki.Launcher, not src/Tsuki.Launcher.Avalonia";
+        }
+
+        return null;
+    }
+
+    /// <summary>Checks a Windows publish folder for Unix or macOS libraries (GitHub issue #17).</summary>
+    public static void CheckWindowsFolder(string folder, List<string> problems)
+    {
+        ArgumentNullException.ThrowIfNull(problems);
+        foreach (string file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+        {
+            if (ForeignWindowsFileProblem(Path.GetRelativePath(folder, file)) is { } foreign)
+            {
+                problems.Add(foreign);
+            }
+        }
+    }
+
+    internal static bool IsWindowsNativeDll(string fileName) =>
+        fileName.Equals("SDL3.dll", StringComparison.OrdinalIgnoreCase)
+        || ((fileName.StartsWith("avutil-", StringComparison.OrdinalIgnoreCase)
+            || fileName.StartsWith("swresample-", StringComparison.OrdinalIgnoreCase)
+            || fileName.StartsWith("avcodec-", StringComparison.OrdinalIgnoreCase)
+            || fileName.StartsWith("avformat-", StringComparison.OrdinalIgnoreCase))
+            && fileName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase));
 }

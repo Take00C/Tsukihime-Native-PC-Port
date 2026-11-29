@@ -8,11 +8,28 @@
     <AssemblyTitle>Tsukihime Launcher</AssemblyTitle>
     <ApplicationIcon>..\..\assets\icon\tsukihime.ico</ApplicationIcon>
   </PropertyGroup>
+  <!--
+    Select only the target OS's windowing backend instead of Avalonia.Desktop (GitHub issue #17): Avalonia.Desktop pulls
+    Avalonia.Win32 and both Unix backends into TsukihimeLauncher.deps.json and the published folder on every OS.
+  -->
+  <PropertyGroup Condition="$([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('linux-')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Linux')))">
+    <DefineConstants>$(DefineConstants);TSUKI_AVALONIA_X11</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="$([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('osx-')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
+    <DefineConstants>$(DefineConstants);TSUKI_AVALONIA_NATIVE</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Headless" />
     <PackageReference Include="Avalonia.Skia" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
+  </ItemGroup>
+  <ItemGroup Condition="$([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('linux-')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Linux')))">
+    <PackageReference Include="Avalonia.X11" />
+    <None Include="Licenses\Tmds-DBus-MIT.txt" Link="licenses\Tmds-DBus-MIT.txt" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Condition="$([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('osx-')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
+    <PackageReference Include="Avalonia.Native" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Tsuki.Data\Tsuki.Data.csproj" />
@@ -53,7 +70,6 @@
     <None Include="Licenses\HarfBuzzSharp-LICENSE.txt" Link="licenses\HarfBuzzSharp-LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(NuGetPackageRoot)/skiasharp/2.88.9/THIRD-PARTY-NOTICES.txt" Link="licenses\SkiaSharp-THIRD-PARTY-NOTICES.txt" CopyToPublishDirectory="PreserveNewest" />
     <None Include="Licenses\MicroCom-MIT.txt" Link="licenses\MicroCom-MIT.txt" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="Licenses\Tmds-DBus-MIT.txt" Link="licenses\Tmds-DBus-MIT.txt" CopyToPublishDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="Tsuki.Tests.Avalonia" />
   </ItemGroup>
   <Import Project="..\Tsuki.Distribution.targets" />

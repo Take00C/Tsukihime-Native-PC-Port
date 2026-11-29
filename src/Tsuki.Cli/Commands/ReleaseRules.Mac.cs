@@ -288,7 +288,7 @@ public static partial class ReleaseRules
     [
         "licenses/FFmpeg-LGPL-2.1.txt", "licenses/FFmpeg-LICENSE.md", "licenses/FFmpeg-SOURCE.txt", "licenses/SDL3-zlib.txt", "licenses/knife-MPL-2.0.txt",
         "licenses/LICENSE.txt", "licenses/THIRD_PARTY.md", "licenses/Avalonia-MIT.txt", "licenses/SkiaSharp-LICENSE.txt", "licenses/HarfBuzzSharp-LICENSE.txt",
-        "licenses/SkiaSharp-THIRD-PARTY-NOTICES.txt", "licenses/MicroCom-MIT.txt", "licenses/Tmds-DBus-MIT.txt",
+        "licenses/SkiaSharp-THIRD-PARTY-NOTICES.txt", "licenses/MicroCom-MIT.txt",
         "licenses/dotnet-LICENSE.txt", "licenses/dotnet-THIRD-PARTY-NOTICES.txt", "MACOS.md",
     ];
 
@@ -783,9 +783,12 @@ public static partial class ReleaseRules
             problems.Add($"{Path.GetRelativePath(app, gpl)} is FFmpeg's GPL-only post-processing library: not an LGPL build");
         }
 
-        foreach (string windows in Directory.EnumerateFiles(app, "*.exe", SearchOption.AllDirectories))
+        foreach (string file in Directory.EnumerateFiles(app, "*", SearchOption.AllDirectories))
         {
-            problems.Add($"{Path.GetRelativePath(app, windows)} is a Windows program in Tsukihime.app");
+            if (ForeignMacFileProblem(Path.GetRelativePath(app, file)) is { } foreign)
+            {
+                problems.Add(foreign);
+            }
         }
 
         foreach (string licence in MacLicences)
@@ -949,5 +952,40 @@ public static partial class ReleaseRules
         {
             problems.Add($"Contents/Info.plist is not a readable property list ({e.Message})");
         }
+    }
+
+    /// <summary>Why <paramref name="relativePath"/> is a program or library of another OS in <c>Tsukihime.app</c>, or null (GitHub issue #17).</summary>
+    public static string? ForeignMacFileProblem(string relativePath)
+    {
+        ArgumentNullException.ThrowIfNull(relativePath);
+        string name = Path.GetFileName(relativePath);
+        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"{relativePath} is a Windows program in Tsukihime.app";
+        }
+
+        if (SharedObject().IsMatch(name))
+        {
+            return $"{relativePath} is a Linux shared object in Tsukihime.app";
+        }
+
+        if (IsWindowsNativeDll(name))
+        {
+            return $"{relativePath} is a Windows native library in Tsukihime.app";
+        }
+
+        if (name.Equals("Avalonia.Desktop.dll", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Avalonia.Win32.dll", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("Avalonia.Win32.", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Avalonia.X11.dll", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("Avalonia.X11.", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Avalonia.FreeDesktop.dll", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("Avalonia.FreeDesktop.", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Tmds.DBus.Protocol.dll", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"{relativePath} is a Windows or Linux launcher library in Tsukihime.app; reference Avalonia.Native instead of Avalonia.Desktop";
+        }
+
+        return null;
     }
 }

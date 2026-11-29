@@ -213,6 +213,7 @@ public sealed class ReleaseSumsTests : IDisposable
     [InlineData("launcher version")]
     [InlineData("start files")]
     [InlineData("developer")]
+    [InlineData("avalonia win32")]
     [InlineData("folder mode")]
     [InlineData("file mode")]
     [InlineData("flat")]
@@ -282,6 +283,11 @@ public sealed class ReleaseSumsTests : IDisposable
                 File.WriteAllBytes(Path.Combine(folder, "Tsuki.Cli.dll"), [0x4D, 0x5A]);
                 tar = LinuxRelease.Tar(folder, Path.Combine(dir, name));
                 expected = "Tsuki.Cli.dll is a developer program";
+                break;
+            case "avalonia win32":
+                File.WriteAllBytes(Path.Combine(folder, "Avalonia.Win32.dll"), [0x4D, 0x5A]);
+                tar = LinuxRelease.Tar(folder, Path.Combine(dir, name));
+                expected = "Avalonia.Win32.dll is a Windows or macOS Avalonia library in the Linux folder";
                 break;
             case "folder mode":
                 tar = LinuxRelease.Tar(folder, Path.Combine(dir, name), extra: (w, root) => w.WriteEntry(new PaxTarEntry(TarEntryType.Directory, root + "/private/") { Mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute }));
@@ -373,6 +379,14 @@ public sealed class ReleaseSumsTests : IDisposable
         Assert.Equal(ExitCode.Failed, exit);
         Assert.Contains("would land outside the folder", output, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(slip)!, ReleaseSumsCommand.SumsFileName)));
+
+        (exit, output, _) = Run(ReleaseZip($"Tsukihime-v{_version}-win-x64.zip", f => File.WriteAllBytes(Path.Combine(f, "libSDL3.so"), [0x7F, (byte)'E', (byte)'L', (byte)'F'])));
+        Assert.Equal(ExitCode.Failed, exit);
+        Assert.Contains("libSDL3.so is a Linux shared object in the Windows release", output, StringComparison.Ordinal);
+
+        (exit, output, _) = Run(ReleaseZip($"Tsukihime-v{_version}-win-x64.zip", f => File.WriteAllBytes(Path.Combine(f, "Avalonia.Base.dll"), [0x4D, 0x5A])));
+        Assert.Equal(ExitCode.Failed, exit);
+        Assert.Contains("Avalonia.Base.dll is a Unix launcher library in the Windows release", output, StringComparison.Ordinal);
 
         Assert.Equal(ExitCode.Usage, Run().Exit);
         Assert.Equal(ExitCode.Usage, Run(Path.Combine(_root, "missing.zip")).Exit);
