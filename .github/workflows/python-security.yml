@@ -45,11 +45,16 @@ jobs:
         run: python tools/setup/check_python.py --security-only
       - name: Check dependency consistency
         run: python -m pip check
+      # An advisory skipped here by name is listed in CONTRIBUTING.md with the pin it was accepted for and the reason.
       - name: Check published security advisories
-        run: python -m pip_audit --strict --disable-pip --no-deps -r requirements-dev.txt
+        run: python -m pip_audit --strict --disable-pip --no-deps --ignore-vuln GHSA-rr9w-vmjp-9cg9 -r requirements-dev.txt
       - name: Test with native decoders
         run: python -m pytest tools/tests -q
       - name: Test without native decoders
         env:
           TSUKI_NO_NUMBA: '1'
         run: python -m pytest tools/tests/test_audio.py tools/tests/test_containers.py -q
+      # Last, and also after a failed step: an exception that has run its course must not hide the tests' results.
+      - name: Check that each skipped advisory still has no release to move to
+        if: ${{ !cancelled() }}
+        run: python tools/setup/audit_exceptions.py
