@@ -1,0 +1,6 @@
+part2	CONTRIBUTING.md	changed
+part2	docs/status/knife/K57.md	new
+part2	requirements-dev.txt	changed
+part2	tools/setup/audit_exceptions.py	new
+part2	tools/tests/test_dependency_audit.py	new
+part2	.github/workflows/python-security.yml	changed
