@@ -190,6 +190,13 @@ public readonly record struct DrawCmd
     /// <summary>Render target: 0 is the 1920 x 1080 frame; other values are offscreen surfaces of masked or offscreen layers (layers.md 9).</summary>
     public byte Target { get; init; }
 
+    /// <summary>
+    /// Opacity of the entire run of story glyphs, applied after drawing the shadow, outline, ruby and fill.
+    /// Null for other commands (including menu, choice and backlog text). Kept on the commands so a frozen
+    /// copy of the story also retains an in-progress fade when an overlay is opened.
+    /// </summary>
+    public byte? PageOpacity { get; init; }
+
     /// <summary>The texture (quads), or the destination surface (<see cref="DrawKind.Capture"/>).</summary>
     public TextureRef Texture { get; init; }
 

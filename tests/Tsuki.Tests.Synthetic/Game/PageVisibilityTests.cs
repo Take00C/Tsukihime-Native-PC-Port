@@ -40,6 +40,67 @@ public sealed class PageVisibilityTests
     }
 
     [Fact]
+    public void APageFadesOutAndInWithoutLosingTheOutlineBeforeTheFill()
+    {
+        const string lines = "_ZM00101($000001@e);_WKAD(F823,1);_ZM00201($000002@e);_WKAD(F823,1);_ZM00301($000003@e);";
+        GameHost host = Start(Page + lines + "_WTTM(1000,1);_CLO4(600);_WTTM(800,1);_CLO5(600);_WTTM(800,1);_END_();", out GameRig rig);
+        host.Config.Text28 = 1;
+        host.Config.TextDraw26 = 1;
+        rig.Run(h => h.PageMessages.Count == 3 && h.Wait.Timer > 0, 600);
+        var list = new DisplayList(1024);
+        bool closing = false, hidden = false, opening = false;
+        for (int frame = 0; frame < 200; frame++)
+        {
+            list.Reset(host.Frame);
+            host.Step(default, list);
+            DrawCmd[] glyphs = list.Commands.ToArray().Where(c => c.Texture.Kind == TextureKind.GlyphPage).ToArray();
+            Assert.NotEmpty(glyphs);
+            byte opacity = (byte)MathF.Round(host.TextFade * 255f);
+            Assert.All(glyphs, c => Assert.Equal(opacity, c.PageOpacity));
+
+            // The last glyph's shadow, outline and fill keep their own alpha throughout the fade.
+            Assert.Equal(168u, glyphs[^3].V0.Rgba >> 24);
+            Assert.Equal(0xFF000000u, glyphs[^2].V0.Rgba);
+            Assert.Equal(255u, glyphs[^1].V0.Rgba >> 24);
+            Assert.True(glyphs[2].V0.Rgba >> 24 < 255, "the earlier line stays dimmed");
+            closing |= host.TextFade is > 0f and < 0.5f && !hidden;
+            hidden |= host.TextFade == 0f;
+            opening |= host.TextFade is > 0f and < 0.5f && hidden;
+            if (opening && host.TextFade == 1f)
+            {
+                break;
+            }
+        }
+
+        Assert.True(closing && hidden && opening);
+        Assert.Equal(1f, host.TextFade);
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(0, 1)]
+    [InlineData(1, 0)]
+    [InlineData(1, 1)]
+    public void InstantFadesIncludeTheNamePlateAndRespectTheTextOptions(int outline, int shadow)
+    {
+        GameHost host = Start(Page + "_ZM00101($000002@e);_CLO4(0);_WTTM(300,1);_CLO5(0);_WTTM(300,1);_END_();", out GameRig rig);
+        host.Config.Text28 = (ushort)shadow;
+        host.Config.TextDraw26 = (ushort)outline;
+        rig.Run(h => h.TextFade == 0f && h.Wait.Timer > 0, 600);
+        host.SetNamePlate("A"u8);
+        var list = new DisplayList();
+        foreach (byte opacity in new byte[] { 0, 255 })
+        {
+            rig.Run(h => h.TextFade == opacity / 255f, 60);
+            list.Reset(host.Frame);
+            host.Step(default, list);
+            DrawCmd[] glyphs = list.Commands.ToArray().Where(c => c.Texture.Kind == TextureKind.GlyphPage).ToArray();
+            Assert.Equal(5 * (1 + outline + shadow), glyphs.Length);
+            Assert.All(glyphs, c => Assert.Equal(opacity, c.PageOpacity));
+        }
+    }
+
+    [Fact]
     public void ARevealedMessageIsDrawnAndAClo3HidesItAtOnceWhileTheWindowIsStillFading()
     {
         GameHost host = Start(Page + "_ZM00101($000001@e);_WTTM(3000,1);_CLO3();_WTTM(3000,1);_END_();", out GameRig rig);

@@ -123,7 +123,11 @@ public sealed unsafe class GpuCompositor : IDisposable
     private RenderTarget? _cleanFrame;
     private bool _cleanKept;
 
-    /// <summary>Creates the frame target, the backdrop and the 27 programs.</summary>
+    private RenderTarget? _behindPage;
+    private readonly ShaderProgram _pageFade;
+    private readonly int _pageOpacity;
+
+    /// <summary>Creates the frame target, the backdrop, the 27 compositing programs and the page fade.</summary>
     /// <param name="gl">Bindings of the current context.</param>
     /// <param name="width">Target width (1920 for the game frame).</param>
     /// <param name="height">Target height (1080).</param>
@@ -137,6 +141,10 @@ public sealed unsafe class GpuCompositor : IDisposable
         Width = width;
         Height = height;
         _programs = new CompositorProgramSet(gl, dialect);
+        _pageFade = ShaderCompiler.CompileProgram(gl, dialect, SmokeShader.VertexBody, PageFadeFragment);
+        _pageOpacity = gl.GetUniformLocation(_pageFade.Handle, "u_opacity");
+        gl.UseProgram(_pageFade.Handle);
+        gl.Uniform1(gl.GetUniformLocation(_pageFade.Handle, "u_lettering"), 1);
         Backdrop = CreateTarget(width, height);
         _targets[0] = CreateTarget(width, height);
 
@@ -592,8 +600,9 @@ public sealed unsafe class GpuCompositor : IDisposable
         }
 
         _disposed = true;
+        _pageFade.Delete(_gl);
         _programs.Dispose();
-        foreach (RenderTarget t in _targets.Values.Concat(_captures.OfType<RenderTarget>()).Append(Backdrop).Append(_cleanFrame).OfType<RenderTarget>())
+        foreach (RenderTarget t in _targets.Values.Concat(_captures.OfType<RenderTarget>()).Append(Backdrop).Append(_cleanFrame).Append(_behindPage).OfType<RenderTarget>())
         {
             _gl.DeleteFramebuffer(t.Fbo);
             _gl.DeleteTexture(t.Texture);
@@ -601,6 +610,7 @@ public sealed unsafe class GpuCompositor : IDisposable
 
         _targets.Clear();
         Array.Clear(_captures);
+        _behindPage = null;
         _cleanFrame = null;
         _cleanKept = false;
         _gl.DeleteBuffer(_vbo);
@@ -634,6 +644,49 @@ public sealed unsafe class GpuCompositor : IDisposable
         _gl.BlitFramebuffer(0, 0, src.Width, src.Height, 0, 0, dst.Width, dst.Height, ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Nearest);
     }
 
+    private const string PageFadeFragment = """
+        uniform sampler2D u_background;
+        uniform sampler2D u_lettering;
+        uniform float u_opacity;
+        layout(location = 0) out vec4 result;
+        void main()
+        {
+            ivec2 p = ivec2(gl_FragCoord.xy);
+            vec4 composed = mix(texelFetch(u_background, p, 0), texelFetch(u_lettering, p, 0), u_opacity);
+            result = roundEven(composed * 255.0) / 255.0;
+        }
+        """;
+
+    internal void KeepPageBackground(PixelRect area)
+    {
+        _behindPage ??= CreateTarget(Width, Height);
+        CopyRegion(Frame, _behindPage, area.X, area.Y, area.X + area.Width, area.Y + area.Height);
+        Bind(Frame);
+    }
+
+    // Fade the finished text once. Fading each pass separately would let the black outline
+    // show through the white fill. Both textures are separate from the active draw target.
+    internal void FadePage(PixelRect area, byte opacity)
+    {
+        CopyBackdrop(Frame, area.X, area.Y, area.X + area.Width, area.Y + area.Height);
+        Bind(Frame);
+        _gl.UseProgram(_pageFade.Handle);
+        _gl.Uniform1(_pageOpacity, opacity / 255f);
+        _gl.ActiveTexture(TextureUnit.Texture0);
+        _gl.BindTexture(TextureTarget.Texture2D, _behindPage!.Texture);
+        _gl.BindSampler(0, _samplerNearest);
+        _gl.ActiveTexture(TextureUnit.Texture1);
+        _gl.BindTexture(TextureTarget.Texture2D, Backdrop.Texture);
+        _gl.BindSampler(1, _samplerNearest);
+        _gl.ActiveTexture(TextureUnit.Texture0);
+        _gl.Enable(EnableCap.ScissorTest);
+        _gl.Scissor(area.X, area.Y, (uint)area.Width, (uint)area.Height);
+        _gl.Disable(EnableCap.Blend);
+        _gl.DrawArrays(PrimitiveType.Triangles, 0, 3);
+        _gl.Disable(EnableCap.ScissorTest);
+        Counters.Draws++;
+    }
+
     private void CopyBackdrop(RenderTarget rt, int x0, int y0, int x1, int y1)
     {
         if (Blit == BackdropBlit.Full)
@@ -644,8 +697,13 @@ public sealed unsafe class GpuCompositor : IDisposable
             y1 = rt.Height;
         }
 
-        _gl.BindFramebuffer(FramebufferTarget.ReadFramebuffer, rt.Fbo);
-        _gl.BindFramebuffer(FramebufferTarget.DrawFramebuffer, Backdrop.Fbo);
+        CopyRegion(rt, Backdrop, x0, y0, x1, y1);
+    }
+
+    private void CopyRegion(RenderTarget src, RenderTarget dst, int x0, int y0, int x1, int y1)
+    {
+        _gl.BindFramebuffer(FramebufferTarget.ReadFramebuffer, src.Fbo);
+        _gl.BindFramebuffer(FramebufferTarget.DrawFramebuffer, dst.Fbo);
         _gl.BlitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Nearest);
         Counters.Blits++;
         Counters.BlitPixels += (long)(x1 - x0) * (y1 - y0);

@@ -66,12 +66,13 @@ public sealed partial class GameHost
         }
     }
 
-    private static void AddQuad(DisplayList list, TextureRef tex, double x0, double y0, double x1, double y1, float u0, float v0, float u1, float v1, uint rgba, int effectWord = 0)
+    private static void AddQuad(DisplayList list, TextureRef tex, double x0, double y0, double x1, double y1, float u0, float v0, float u1, float v1, uint rgba, int effectWord = 0, byte? pageOpacity = null)
     {
         list.Add(new DrawCmd
         {
             Kind = DrawKind.TexturedQuad,
             Texture = tex,
+            PageOpacity = pageOpacity,
             V0 = new Vertex((float)x0, (float)y0, u0, v0, rgba),
             V1 = new Vertex((float)x1, (float)y0, u1, v0, rgba),
             V2 = new Vertex((float)x0, (float)y1, u0, v1, rgba),
@@ -128,10 +129,11 @@ public sealed partial class GameHost
     /// with 3 px per unit in x and <paramref name="scaleY"/> px per unit in y (glyph heights included); the pixel offsets are added after the scale
     /// (the HUD adds its quake offsets to the nested list after the 1.3 scale).
     /// </summary>
-    private void AddBlock(DisplayList list, TextBlock block, double x, double y, double alpha, double head, double tail, double scaleY = PageScaleY, double offsetXPx = 0.0, double offsetYPx = 0.0, int? drawFlags = null)
+    private void AddBlock(DisplayList list, TextBlock block, double x, double y, double alpha, double head, double tail, double scaleY = PageScaleY, double offsetXPx = 0.0, double offsetYPx = 0.0, int? drawFlags = null, byte? pageOpacity = null)
     {
         int flags = drawFlags ?? (BlockDraw.Always | (Config.Text28 != 0 ? BlockDraw.Shadow : 0) | (Config.TextDraw26 != 0 ? BlockDraw.Outline : 0));
-        List<Quad> quads = BlockDraw.BlockQuads(block, (float)x, (float)y, flags, alpha, head, tail, _textFade, Config.TextDraw26 != 0, Config.TextAnimations == 1, _language);
+        double outlineFade = pageOpacity.HasValue ? 1.0 : _textFade;
+        List<Quad> quads = BlockDraw.BlockQuads(block, (float)x, (float)y, flags, alpha, head, tail, outlineFade, Config.TextDraw26 != 0, Config.TextAnimations == 1, _language);
         foreach (Quad q in quads)
         {
             int page = PageOf(q.Tex);
@@ -151,7 +153,8 @@ public sealed partial class GameHost
                 (float)(q.V0 / pw),
                 (float)((q.U1 + 1) / pw),
                 (float)((q.V1 + 1) / pw),
-                Pack(q.R, q.G, q.B, q.Alpha));
+                Pack(q.R, q.G, q.B, q.Alpha),
+                pageOpacity: pageOpacity);
         }
     }
 
@@ -196,20 +199,18 @@ public sealed partial class GameHost
         // (VA 0x550F7 / 0x551D9: the history loop at 0x55930 runs only with F1103 == 0) only then (package K15: the last message used to stay over a story movie)
         if (F(1103) == 0)
         {
-            DrawNamePlate(list, offX, offY);
+            // When the window and text open together, use the lower opacity once to avoid a double fade.
+            byte opacity = (byte)Math.Clamp(MathF.Round(255f * MathF.Min(Wait.WindowAlpha, _textFade)), 0f, 255f);
+            DrawNamePlate(list, pos[^1], offX, offY, opacity);
             for (int j = 0; j < _page.Count; j++)
             {
                 PageMessage m = _page[j];
                 bool current = j == _page.Count - 1;
-                double alpha = Wait.WindowAlpha;
-                if (!current)
-                {
-                    alpha *= DimAlpha(j);
-                }
+                double alpha = current ? 1.0 : DimAlpha(j);
 
                 double head = current ? Wait.Head : BlockDraw.RevealAll;
                 double tail = current ? Wait.Tail : BlockDraw.RevealAll;
-                AddBlock(list, m.Block, pos[j].X, pos[j].Y, alpha, head, tail, PageScaleY, offX, offY);
+                AddBlock(list, m.Block, pos[j].X, pos[j].Y, alpha, head, tail, PageScaleY, offX, offY, pageOpacity: opacity);
             }
         }
 

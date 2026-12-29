@@ -62,14 +62,13 @@ public sealed partial class GameHost
     /// <summary>How far the current message moves down for the plate: the plate's last-line offset plus 14 (VA 0x54880).</summary>
     private double NamePlateShift() => ActiveNamePlate is { } b ? MessageWindow.LastLineOffset(b) + 14 : 0.0;
 
-    private void DrawNamePlate(DisplayList list, double offsetXPx, double offsetYPx)
+    private void DrawNamePlate(DisplayList list, (double X, double Y) origin, double offsetXPx, double offsetYPx, byte opacity)
     {
         if (ActiveNamePlate is not { } block || _page.Count == 0)
         {
             return;
         }
 
-        (double X, double Y)[] pos = PageOrigins();
-        AddBlock(list, block, pos[^1].X, pos[^1].Y - NamePlateShift(), Wait.WindowAlpha, BlockDraw.RevealAll, BlockDraw.RevealAll, PageScaleY, offsetXPx, offsetYPx);
+        AddBlock(list, block, origin.X, origin.Y - NamePlateShift(), 1.0, BlockDraw.RevealAll, BlockDraw.RevealAll, PageScaleY, offsetXPx, offsetYPx, pageOpacity: opacity);
     }
 }

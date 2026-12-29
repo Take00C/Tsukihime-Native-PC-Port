@@ -49,20 +49,33 @@ public sealed class DisplayListExecutor(GpuCompositor compositor, ITextureSource
     public ExecuteStats Execute(DisplayList list)
     {
         ArgumentNullException.ThrowIfNull(list);
-        Compositor.BeginFrame(restoreCleanFrame: Compositor.CleanFrame is not null && ReadsPreviousFrame(list.Commands));
+        ReadOnlySpan<DrawCmd> commands = list.Commands;
+        Compositor.BeginFrame(restoreCleanFrame: Compositor.CleanFrame is not null && ReadsPreviousFrame(commands));
         int missing = 0;
-        foreach (ref readonly DrawCmd cmd in list.Commands)
+        for (int i = 0; i < commands.Length; i++)
         {
+            ref readonly DrawCmd cmd = ref commands[i];
             switch (cmd.Kind)
             {
                 case DrawKind.TexturedQuad:
-                    if (!Resolve(cmd.Texture, out uint tex, out TransitionParams? tp))
+                    if (PageOpacity(cmd) is < 255 and { } opacity)
+                    {
+                        int first = i;
+                        while (i + 1 < commands.Length && PageOpacity(commands[i + 1]) == opacity)
+                        {
+                            i++;
+                        }
+
+                        if (opacity != 0)
+                        {
+                            missing += DrawFadingPage(commands[first..(i + 1)], opacity);
+                        }
+                    }
+                    else if (!TryDrawTextured(cmd))
                     {
                         missing++;
-                        break;
                     }
 
-                    Draw(cmd, tex, tp);
                     break;
                 case DrawKind.FillQuad:
                     Draw(cmd, 0, null);
@@ -117,16 +130,61 @@ public sealed class DisplayListExecutor(GpuCompositor compositor, ITextureSource
         return false;
     }
 
-    private bool Resolve(in TextureRef key, out uint texture, out TransitionParams? transition)
+    // A page includes the name plate and earlier lines, but ends before the click icon and UI.
+    private static byte? PageOpacity(in DrawCmd cmd) =>
+        cmd is { Kind: DrawKind.TexturedQuad, Target: 0, Texture.Kind: TextureKind.GlyphPage } ? cmd.PageOpacity : null;
+
+    private int DrawFadingPage(ReadOnlySpan<DrawCmd> glyphs, byte opacity)
     {
-        if (key.Kind == TextureKind.Capture)
+        int left = Compositor.Width, top = Compositor.Height, right = 0, bottom = 0;
+        foreach (ref readonly DrawCmd c in glyphs)
         {
-            texture = Compositor.CaptureSurface(key.A).Texture;
-            transition = null;
-            return true;
+            // Story glyphs are axis-aligned, including scaled and mirrored characters.
+            left = Math.Min(left, (int)MathF.Floor(MathF.Min(c.V0.X, c.V3.X)));
+            top = Math.Min(top, (int)MathF.Floor(MathF.Min(c.V0.Y, c.V3.Y)));
+            right = Math.Max(right, (int)MathF.Ceiling(MathF.Max(c.V0.X, c.V3.X)));
+            bottom = Math.Max(bottom, (int)MathF.Ceiling(MathF.Max(c.V0.Y, c.V3.Y)));
         }
 
-        return Textures.TryGetTexture(key, out texture, out transition) && texture != 0;
+        left = Math.Max(left, 0);
+        top = Math.Max(top, 0);
+        right = Math.Min(right, Compositor.Width);
+        bottom = Math.Min(bottom, Compositor.Height);
+        if (right <= left || bottom <= top)
+        {
+            return 0;
+        }
+
+        var area = new PixelRect(left, top, right - left, bottom - top);
+        Compositor.KeepPageBackground(area);
+        int missing = 0;
+        foreach (ref readonly DrawCmd cmd in glyphs)
+        {
+            if (!TryDrawTextured(cmd))
+            {
+                missing++;
+            }
+        }
+
+        Compositor.FadePage(area, opacity);
+        return missing;
+    }
+
+    private bool TryDrawTextured(in DrawCmd cmd)
+    {
+        uint texture;
+        TransitionParams? transition = null;
+        if (cmd.Texture.Kind == TextureKind.Capture)
+        {
+            texture = Compositor.CaptureSurface(cmd.Texture.A).Texture;
+        }
+        else if (!Textures.TryGetTexture(cmd.Texture, out texture, out transition) || texture == 0)
+        {
+            return false;
+        }
+
+        Draw(cmd, texture, transition);
+        return true;
     }
 
     private void Draw(in DrawCmd cmd, uint texture, TransitionParams? transition)
