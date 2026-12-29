@@ -83,9 +83,12 @@ public sealed class UiText
     }
 
     /// <summary>Lays out raw message bytes (with their markup) in text block slot <paramref name="block"/> (the message slots are 4..8 and 79..89).</summary>
-    public TextBlock Layout(ReadOnlyMemory<byte> text, in TextStyle style, int block)
+    public TextBlock Layout(ReadOnlyMemory<byte> text, in TextStyle style, int block) => Layout(text, style, block, 0f);
+
+    internal TextBlock Layout(ReadOnlyMemory<byte> text, in TextStyle style, int block, float savedX)
     {
-        var p = new LayoutParams(style.Width, style.Height, style.Spacing, style.Leading, style.Colour, 0, style.Sx, style.Sy, Block: block);
+        var p = new LayoutParams(style.Width, style.Height, style.Spacing, style.Leading, style.Colour, 0, style.Sx, style.Sy,
+            Block: block, SavedX: savedX);
         return TextLayout.Layout(text.Span, _assets.Language, _assets.Tables.Fonts, p);
     }
 

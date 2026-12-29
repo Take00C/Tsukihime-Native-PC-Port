@@ -220,8 +220,17 @@ public sealed class BacklogScreen : UiScreen
         }
 
         IReadOnlyList<BacklogMessage> msgs = pages[_page].Messages;
-        _blocks = [.. msgs.Select((m, j) => Ctx.Text.Layout(m.Text, Style, 79 + Math.Min(j, 10)))];
-        _positions = MessageWindow.PagePositions(_blocks, Ctx.Language, [.. msgs.Select(m => m.BlankBefore)]);
+        _blocks = new TextBlock[msgs.Count];
+        var blanks = new int[msgs.Count];
+        for (int i = 0; i < msgs.Count; i++)
+        {
+            // Match GameHost.CmdMessage: a bare @x continues the preceding message on this page.
+            float savedX = i == 0 ? 0f : MessageWindow.ContinueX(_blocks[i - 1]);
+            _blocks[i] = Ctx.Text.Layout(msgs[i].Text, Style, 79 + Math.Min(i, 10), savedX);
+            blanks[i] = msgs[i].BlankBefore;
+        }
+
+        _positions = MessageWindow.PagePositions(_blocks, Ctx.Language, blanks);
     }
 
     /// <inheritdoc/>

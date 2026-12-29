@@ -110,6 +110,61 @@ public sealed class StoryScreenTests
         Assert.IsType<ConfirmDialog>(root.Top);
     }
 
+    // Ignore the black outline pass and the guide tiles when comparing glyph positions.
+    private static DrawCmd[] BacklogGlyphs(UiRoot root) => [.. UiTestKit.Draw(root).Commands.ToArray()
+        .Where(c => c.Texture.Kind == TextureKind.GlyphPage && (c.V0.Rgba & 0xFFFFFF) != 0)];
+
+    [Theory]
+    [InlineData(Language.Ja, "あ")]
+    [InlineData(Language.En, "A")]
+    public void BacklogContinuesAfterThePreviousGlyphOnlyOnTheSamePage(Language language, string letter)
+    {
+        var services = new PreviewServices(language);
+        // A blank count of 63 moves up one row. Bare @x then resumes after the preceding message.
+        var continuation = new BacklogMessage(Encoding.UTF8.GetBytes("@x" + letter), 63);
+        services.SetBacklog([
+            new BacklogPage([
+                new BacklogMessage(Encoding.UTF8.GetBytes(letter + letter)),
+                continuation, continuation, new BacklogMessage(Encoding.UTF8.GetBytes(letter))]),
+            new BacklogPage([continuation])]);
+        UiRoot root = UiTestKit.Root(services);
+        Assert.True(root.OpenBacklog());
+        UiTestKit.Run(root, 30);
+
+        DrawCmd[] glyphs = BacklogGlyphs(root);
+        Assert.Equal(5, glyphs.Length);
+        Assert.InRange(Math.Abs(glyphs[2].V0.Y - glyphs[1].V0.Y), 0f, 3f);
+        Assert.True(glyphs[2].V0.X > glyphs[1].V0.X);
+        Assert.Equal(glyphs[2].V0.Y, glyphs[3].V0.Y, 2);
+        Assert.True(glyphs[3].V0.X > glyphs[2].V0.X);
+        Assert.Equal(glyphs[0].V0.X, glyphs[4].V0.X);
+        Assert.True(glyphs[4].V0.Y > glyphs[3].V0.Y);
+        UiTestKit.Press(root, PadButtons.Up);
+        Assert.Equal(glyphs[0].V0.X, Assert.Single(BacklogGlyphs(root)).V0.X);
+    }
+
+    [Fact]
+    public void BacklogWrapsTheContinuationAndMovesTheFollowingMessageDown()
+    {
+        var services = new PreviewServices(Language.Ja);
+        // There is room for exactly one more full-width glyph on the first line.
+        services.SetBacklog([new BacklogPage([
+            new BacklogMessage(Encoding.UTF8.GetBytes(new string('あ', 27))),
+            new BacklogMessage("@xああ"u8.ToArray(), 63),
+            new BacklogMessage("あ"u8.ToArray())])]);
+        UiRoot root = UiTestKit.Root(services);
+        Assert.True(root.OpenBacklog());
+        UiTestKit.Run(root, 30);
+
+        DrawCmd[] glyphs = BacklogGlyphs(root);
+        Assert.Equal(30, glyphs.Length);
+        Assert.True(glyphs[27].V0.X > glyphs[26].V0.X);
+        Assert.InRange(Math.Abs(glyphs[27].V0.Y - glyphs[26].V0.Y), 0f, 3f);
+        Assert.Equal(glyphs[0].V0.X, glyphs[28].V0.X);
+        Assert.True(glyphs[28].V0.Y > glyphs[27].V0.Y + 60f);
+        Assert.True(glyphs[29].V0.Y > glyphs[28].V0.Y + 60f);
+    }
+
     [Fact]
     public void TheReplayShortcutPlaysTheFirstVoiceOfThePage()
     {
