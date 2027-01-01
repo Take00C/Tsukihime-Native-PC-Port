@@ -103,6 +103,125 @@ public sealed class SkipRestoreStateTests
 
     // -- the rewind -----------------------------------------------------------------------------------------------------------------
 
+    /// <summary>The bit of F1103 ("the text is hidden until the next message") in a history record.</summary>
+    private static readonly int HiddenTextBit = HistoryRecord.FBoolIndices.IndexOf(1103);
+
+    /// <summary>The next frame draws page glyphs and the picture of the message window (DISP_PARTS children 11 to 13, textbox.md 7).</summary>
+    private static void AssertTextAndWindowAreDrawn(GameHost host)
+    {
+        var list = new DisplayList(2048);
+        list.Reset(host.Frame);
+        host.Step(default, list);
+        DrawCmd[] frame = list.Commands.ToArray();
+        Assert.Contains(frame, c => c.Texture.Kind == TextureKind.GlyphPage);
+        Assert.Contains(frame, c => c.Texture is { Kind: TextureKind.UiTile } t && t.A == (int)UiSet.DispParts && t.C is >= 11 and <= 13);
+    }
+
+    [Fact]
+    public void AMessageRecordDoesNotHoldTheHiddenTextFlag()
+    {
+        // _ZM clears F1103 (VA 0x923F5) before it pushes its record (VA 0x9291F); the port used to push first
+        (GameRig rig, GameHost host, _) = Start("_WKST(F822,eq,1);_ATSV();" + Page(1, 2) + "_CLO3();" + Page(2, 3) + "_END_();");
+        RunTo(rig, host, "beta line");
+        HistoryRecord record = host.HistorySink!.History.Newest;
+        Assert.Equal("beta", Encoding.UTF8.GetString(record.MessageText[..4]));
+        Assert.False(record.GetFBoolBit(HiddenTextBit));
+    }
+
+    [Fact]
+    public void ARewindOntoTheFirstMessageAfterAHiddenTextShowsItsTextAndItsWindow()
+    {
+        (GameRig rig, GameHost host, _) = Start("_WKST(F822,eq,1);_ATSV();" + Page(1, 2) + "_CLO3();" + Page(2, 3) + Page(3, 4) + "_END_();");
+        RunTo(rig, host, "gamma line");
+        Assert.True(host.RewindStep());
+        Assert.Equal("beta line", Text(host));
+        Assert.Equal(0, host.F(1103));
+        AssertTextAndWindowAreDrawn(host);
+    }
+
+    [Fact]
+    public void ARecordThatStillHoldsTheHiddenTextFlagIsShownAfterARewindToo()
+    {
+        // records and saves written up to v0.1.13 hold the flag for such a message: a restore onto a message record clears it
+        (GameRig rig, GameHost host, _) = Start("_WKST(F822,eq,1);_ATSV();" + Page(1, 2) + Page(2, 3) + Page(3, 4) + "_END_();");
+        RunTo(rig, host, "gamma line");
+        AdvHistory history = host.HistorySink!.History;
+        int marked = 0;
+        for (int i = 0; i <= history.Cur; i++)
+        {
+            HistoryRecord record = history.Record(i);
+            if (Encoding.UTF8.GetString(record.MessageText[..4]) == "beta")
+            {
+                record.SetFBoolBit(HiddenTextBit, true);
+                marked++;
+            }
+        }
+
+        Assert.Equal(1, marked);
+        Assert.True(host.RewindStep());
+        Assert.Equal("beta line", Text(host));
+        Assert.Equal(0, host.F(1103));
+        AssertTextAndWindowAreDrawn(host);
+    }
+
+    [Fact]
+    public void ASaveThatStillHoldsTheHiddenTextFlagLoadsWithItsWindowAndNoSecondFadeIn()
+    {
+        // a save made up to v0.1.13 on the first message after a hidden text holds the flag; a save of the PS4 never does, so the loaded line is simply there
+        (GameRig rig, GameHost host, SaveStore store) = Start("_WKST(F822,eq,1);_ATSV();" + Page(1, 2) + Page(2, 3) + "_END_();");
+        RunTo(rig, host, "beta line");
+        Assert.True(store.SaveManual(3, host.HistorySink!.History.Staging, new SlotDate(2026, 12, 29, 12, 0, 0)));
+        HistoryRecord saved = store.GetSlot(3)!.StateA;
+        Assert.Equal(AdvHistory.Kinds.Message, saved.Kind);
+        saved.SetFBoolBit(HiddenTextBit, true);
+
+        host.LoadSlot(store, 3);
+        Assert.Equal(RestoreKind.Load, host.LastRestore!.Kind);
+        Assert.Equal(0, host.F(1103));                                       // before the saved page's statement runs again and clears it itself
+
+        var list = new DisplayList(2048);
+        list.Reset(host.Frame);
+        host.Step(default, list);
+        Assert.Equal(1f, host.TextFade);
+        Assert.Contains(list.Commands.ToArray(), c => c.Texture is { Kind: TextureKind.UiTile } t && t.A == (int)UiSet.DispParts && t.C is >= 11 and <= 13);
+    }
+
+    [Fact]
+    public void ALoadOntoARecordThatIsNotAMessageKeepsItsHiddenTextFlag()
+    {
+        // only a message record is cleared: its statement runs again and clears the flag itself. The save point of a choice that opens while the text is hidden
+        // (as in scene 426) comes back as it was written, with the flag of its record and so without the window picture
+        (GameRig rig, GameHost host, SaveStore store) = Start(
+            "_WKST(F822,eq,1);_ATSV();" + Page(1, 2) + "_CLO3();_ATSV(1);_SELR(0,$000003);_SELR(1,$000004);_SELD(_D000,5);_GOTS(_D000,A,B);_ZZ00102(A);_END_();_ZZ00103(B);_END_();");
+        RunTo(rig, host, "alpha line");
+        for (int i = 0; i < 600 && !host.ChoiceSelectable; i++)
+        {
+            if (i % 3 == 0)
+            {
+                rig.Click();
+            }
+            else
+            {
+                host.Step(default);
+            }
+        }
+
+        Assert.True(host.ChoiceSelectable);
+        Assert.Equal(1, host.F(1103));
+        Assert.True(store.SaveManual(3, host.HistorySink!.History.Staging, new SlotDate(2026, 12, 29, 12, 0, 0)));
+        HistoryRecord saved = store.GetSlot(3)!.StateA;
+        Assert.NotEqual(AdvHistory.Kinds.Message, saved.Kind);
+        Assert.True(saved.GetFBoolBit(HiddenTextBit));
+
+        host.LoadSlot(store, 3);
+        Assert.Equal(RestoreKind.Load, host.LastRestore!.Kind);
+        Assert.Equal(1, host.F(1103));
+        var list = new DisplayList(2048);
+        list.Reset(host.Frame);
+        host.Step(default, list);
+        Assert.DoesNotContain(list.Commands.ToArray(), c => c.Texture is { Kind: TextureKind.UiTile } t && t.A == (int)UiSet.DispParts && t.C is >= 11 and <= 13);
+    }
+
     [Fact]
     public void ARewindOntoARecordWithTheSameTrackKeepsTheMusicPlayingAndADifferentTrackIsRestarted()
     {

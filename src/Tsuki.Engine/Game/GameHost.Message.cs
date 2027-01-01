@@ -261,6 +261,12 @@ public sealed partial class GameHost
     {
         CommitLayerChange(st);
         _windowHidden = false;
+
+        // _ZM clears F1103 in its first step (VA 0x923F5) and pushes its history record later (VA 0x9291F): the record of a message never holds "the text is
+        // hidden", so a rewind or a load onto it shows the line. The text fade below still goes by the value the flag had (textbox.md 3.1).
+        bool textWasHidden = F(1103) != 0;
+        SetF(1103, 0);
+        Wait.F1103 = 0;
         Push(HistoryKind.Message, st);
         if (Wait.NewPage != 0)
         {
@@ -270,7 +276,7 @@ public sealed partial class GameHost
         // 1. text fade (textbox.md 3.1)
         if (!(Wait.TextFadeStep > 0f))
         {
-            if (_textFade < 1f || F(1103) != 0)
+            if (_textFade < 1f || textWasHidden)
             {
                 _textFade = 0f;
                 Wait.TextFadeStep = 1f / 18f;
@@ -281,9 +287,6 @@ public sealed partial class GameHost
                 Wait.TextFadeStep = 0f;
             }
         }
-
-        SetF(1103, 0);
-        Wait.F1103 = 0;
 
         // 2. copy, end mode, expansion
         (byte[] raw, char term) = CopyMessage(st.Args.Span, ArgumentList.StartIn(st));
@@ -508,7 +511,8 @@ public sealed partial class GameHost
 
     private StepResult CmdClo4(in Statement st)
     {
-        // VA 0x9A8E7: the text fades out over ms (step -16.6667 / ms); at once when ms <= 0 or while fast-forwarding
+        // VA 0x9A8E7: the text fades out over ms (step -16.6667 / ms); at once when ms <= 0. The PS4 also does it at once during a history scan and a scene jump
+        // (VA 0x9A925, 0x9A9A2) and not while fast-forwarding, where the port does (package K59, found and not changed)
         var a = new StageArgs(st);
         int ms = a.Has(0) ? a.Expr(0) : 0;
         if (ms > 0 && Mode.SkipActive == 0)
@@ -703,10 +707,16 @@ public sealed partial class GameHost
     /// The alpha factor of earlier message <paramref name="j"/> of the page (VA 0x55CB7..0x55E7B; t = 100, or 255 in a bubble window: the HUD tests F1111 >= 3 at VA 0x55C42,
     /// the port the window index, as before): <c>1 - (255 - t) / 255 * timer / limit</c>,
     /// t / 255 once dimmed. A message whose text ends in <c>@k</c> (469 <c>$N@k@e</c> lines) dims with the next message of the page that does not, by that message's timer and limit
-    /// (VA 0x55D01..0x55D50, 0x55E86..0x55F52); while that run reaches the current message it is not dimmed.
+    /// (VA 0x55D01..0x55D50, 0x55E86..0x55F52); while that run reaches the current message it is not dimmed. While the page latch of "display to the end of the page
+    /// at once" is set (byte 0xDF0EF0, <see cref="WaitState.PageLatch"/>) the HUD replaces the value with 1.0 (VA 0x55FF7 and 0x56010, both to 0x56019): the page stays bright.
     /// </summary>
     internal double DimAlpha(int j)
     {
+        if (Wait.PageLatch)
+        {
+            return 1.0;
+        }
+
         int end = j;
         while (end < _page.Count - 1 && EndsInAtK(_page[end].Raw))
         {

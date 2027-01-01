@@ -183,12 +183,13 @@ public sealed class ChoiceDrawOracleTests(ITestOutputHelper output)
             }
         }
 
-        // the page's glyph quads come first (outline, fill per glyph), the choice lines after them
+        // the choice screen is drawn before the page text list (package K59): the page's glyph quads (outline, fill per glyph) are the last ones
         Assert.True(got.Count >= want.Length, $"{got.Count} glyph quads, the oracle's page has {want.Length}");
+        int firstOfPage = got.Count - want.Length;
         double worstPosition = 0;
         for (int i = 0; i < want.Length; i++)
         {
-            DrawCmd c = got[i];
+            DrawCmd c = got[firstOfPage + i];
             double pageSize = c.Texture.B == 0 ? 256.0 : 1024.0;
             double texelsV = (c.V2.V - c.V0.V) * pageSize;
             double texelsU = (c.V1.U - c.V0.U) * pageSize;

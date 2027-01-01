@@ -286,6 +286,14 @@ public sealed partial class GameHost
             Wait.WindowAlpha = 1f;
         }
 
+        // A message record of the PS4 never holds F1103: _ZM clears the flag (VA 0x923F5) before it pushes the record (VA 0x9291F). Records and saves this port
+        // wrote up to v0.1.13 hold it for a message that followed a hidden text, and the restored line and its window would stay hidden.
+        if (last.Kind is AdvHistory.Kinds.Message)
+        {
+            SetF(1103, 0);
+            Wait.F1103 = 0;
+        }
+
         _textFade = 1f;
         SetNamePlate(live.Window164FD40);
         bool shown = false;

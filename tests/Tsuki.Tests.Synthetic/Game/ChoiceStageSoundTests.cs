@@ -12,10 +12,37 @@ public sealed class ChoiceStageSoundTests
         "_WKST(F822,eq,1);_WKAD(F823,1);_SELR(0,$000002);_SELR(1,$000003);_SELR(2,$000004,1);_SELD(_D000,5);_GOTS(_D000,A,B,C);"
         + "_ZZ00101(A);_WKST(F10,eq,10);_END_();_ZZ00201(B);_WKST(F10,eq,20);_END_();_ZZ00301(C);_WKST(F10,eq,30);_END_();";
 
+    // the same list with its first line locked instead of its last
+    private const string FirstLockedScript =
+        "_WKST(F822,eq,1);_WKAD(F823,1);_SELR(0,$000004,1);_SELR(1,$000002);_SELR(2,$000003);_SELD(_D000,5);_GOTS(_D000,A,B,C);"
+        + "_ZZ00101(A);_END_();_ZZ00201(B);_END_();_ZZ00301(C);_END_();";
+
+    // five lines of which the two in the middle are locked: lines 0, 3 and 4 can be chosen
+    private const string FiveLinesScript =
+        "_WKST(F822,eq,1);_WKAD(F823,1);_SELR(0,$000002);_SELR(1,$000004,1);_SELR(2,$000004,1);_SELR(3,$000003);_SELR(4,$000002);_SELD(_D000,5);"
+        + "_GOTS(_D000,A,B,C,D,E);_ZZ00101(A);_END_();_ZZ00201(B);_END_();_ZZ00301(C);_END_();_ZZ00401(D);_END_();_ZZ00501(E);_END_();";
+
+    private static InputFrame Press(PadButtons b) => new() { Held = b, Pressed = b, Repeated = b };
+
+    private static InputFrame Repeat(PadButtons b) => new() { Held = b, Repeated = b };
+
+    private static InputFrame Wheel(int steps) => new() { Pointer = new PointerState(0, 0, false, default, default, steps) };
+
     private static GameRig Rig(string script) => new GameRig()
         .Line(2, "left").Line(3, "right").Line(4, "locked")
-        .Line(43960, "1. ").Line(43961, "2. ").Line(43962, "3. ")
+        .Line(43960, "1. ").Line(43961, "2. ").Line(43962, "3. ").Line(43963, "4. ").Line(43964, "5. ")
         .Script(script);
+
+    private static GameHost AtTheChoice(string script)
+    {
+        GameRig rig = Rig(script);
+        GameHost host = rig.Build();
+        host.NewGame(100);
+        rig.Run(h => h.ChoiceSelectable, 120);
+        Assert.True(host.ChoiceSelectable);
+        Assert.Equal(-1, host.ChoiceCursor);
+        return host;
+    }
 
     // -- choices ------------------------------------------------------------------------------------------------------------------
 
@@ -72,12 +99,168 @@ public sealed class ChoiceStageSoundTests
         Assert.Equal(0, host.ChoiceCursor);
         host.Step(new InputFrame { Repeated = PadButtons.Down });
         Assert.Equal(1, host.ChoiceCursor);
-        host.Step(new InputFrame { Repeated = PadButtons.Down });
-        Assert.Equal(0, host.ChoiceCursor);                            // wraps over the locked line 2
+        host.Step(Press(PadButtons.Down));
+        Assert.Equal(0, host.ChoiceCursor);                            // a fresh press wraps over the locked line 2
         host.Step(new InputFrame { Pressed = PadButtons.Decide });
         Assert.Equal(3, host.ChoicePhase);
         rig.Run(h => h.Phase == GamePhase.Ended, 100);
         Assert.Equal(10, host.F(10));
+    }
+
+    [Fact]
+    public void AFirstUpPressWithNoLineHighlightedGoesToTheFirstLine()
+    {
+        // VA 0xA6448: with the cursor at -1, Up runs the forward search of VA 0xA66AD, as Down does (system_flow.md 5.2)
+        GameRig rig = Rig(ChoiceScript);
+        GameHost host = rig.Build();
+        host.NewGame(100);
+        rig.Run(h => h.ChoiceSelectable, 80);
+        Assert.Equal(-1, host.ChoiceCursor);
+        host.Step(Press(PadButtons.Up));
+        Assert.Equal(0, host.ChoiceCursor);
+    }
+
+    [Fact]
+    public void AHeldDirectionStopsAtTheEndOfTheListAndAFreshPressOrTheWheelWraps()
+    {
+        // after a move the PS4 looks for a wrap (Up: the new line lies below the old one, VA 0xA66E4; Down: above it, VA 0xA6838) and keeps it only for a fresh
+        // press or a wheel step; for an auto-repeat it writes the old cursor back (VA 0xA6721)
+        GameRig rig = Rig(ChoiceScript);                               // line 2 is locked
+        GameHost host = rig.Build();
+        host.NewGame(100);
+        rig.Run(h => h.ChoiceSelectable, 80);
+        host.Step(Repeat(PadButtons.Up));
+        Assert.Equal(-1, host.ChoiceCursor);                           // from no line to line 0 counts as a wrap for Up
+        host.Step(Repeat(PadButtons.Down));
+        Assert.Equal(0, host.ChoiceCursor);                            // and not for Down
+        host.Step(Repeat(PadButtons.Down));
+        Assert.Equal(1, host.ChoiceCursor);
+        host.Step(Repeat(PadButtons.Down));
+        Assert.Equal(1, host.ChoiceCursor);                            // the held key stops at the last unlocked line
+        host.Step(Press(PadButtons.Down));
+        Assert.Equal(0, host.ChoiceCursor);
+        host.Step(Repeat(PadButtons.Up));
+        Assert.Equal(0, host.ChoiceCursor);                            // and at the first one
+        host.Step(Press(PadButtons.Up));
+        Assert.Equal(1, host.ChoiceCursor);
+        host.Step(Wheel(-1));
+        Assert.Equal(0, host.ChoiceCursor);                            // the wheel wraps as a fresh press does
+        host.Step(Wheel(1));
+        Assert.Equal(1, host.ChoiceCursor);
+    }
+
+    [Fact]
+    public void AHeldKeyMovesOnItsRepeatsOnlyAndOverEveryLockedLineInItsWay()
+    {
+        GameHost host = AtTheChoice(FiveLinesScript);
+        host.Step(new InputFrame { Held = PadButtons.Down });
+        Assert.Equal(-1, host.ChoiceCursor);                           // held between two repeats: no move
+        host.Step(Repeat(PadButtons.Down));
+        Assert.Equal(0, host.ChoiceCursor);
+        host.Step(Repeat(PadButtons.Down));
+        Assert.Equal(3, host.ChoiceCursor);                            // over both locked lines
+        host.Step(new InputFrame { Held = PadButtons.Up });
+        Assert.Equal(3, host.ChoiceCursor);
+        host.Step(Repeat(PadButtons.Up));
+        Assert.Equal(0, host.ChoiceCursor);                            // an auto-repeat moves up as well
+    }
+
+    [Fact]
+    public void LeftAndRightJumpFromAnyHighlightedLine()
+    {
+        GameHost host = AtTheChoice(FiveLinesScript);
+        host.Step(Press(PadButtons.Down));
+        Assert.Equal(0, host.ChoiceCursor);
+        host.Step(Press(PadButtons.Right));
+        Assert.Equal(4, host.ChoiceCursor);                            // from the first line
+        host.Step(Press(PadButtons.Left));
+        Assert.Equal(0, host.ChoiceCursor);                            // from the last line, past the others
+        host.Step(Repeat(PadButtons.Down));
+        Assert.Equal(3, host.ChoiceCursor);
+        host.Step(Press(PadButtons.Right));
+        Assert.Equal(4, host.ChoiceCursor);                            // from a line in between
+        host.Step(Repeat(PadButtons.Up));
+        Assert.Equal(3, host.ChoiceCursor);
+        host.Step(Press(PadButtons.Left));
+        Assert.Equal(0, host.ChoiceCursor);
+    }
+
+    [Fact]
+    public void UpAndDownFromNoLineGoToTheFirstLineThatIsNotLocked()
+    {
+        GameHost up = AtTheChoice(FirstLockedScript);
+        up.Step(Press(PadButtons.Up));
+        Assert.Equal(1, up.ChoiceCursor);
+        GameHost down = AtTheChoice(FirstLockedScript);
+        down.Step(Repeat(PadButtons.Down));
+        Assert.Equal(1, down.ChoiceCursor);
+    }
+
+    [Fact]
+    public void OfSeveralMovesInOneFrameOnlyTheFirstInThePs4OrderIsMade()
+    {
+        // up, else down, else first, else last (VA 0xA640E..0xA692D)
+        GameHost host = AtTheChoice(FiveLinesScript);
+        host.Step(Press(PadButtons.Down));
+        Assert.Equal(0, host.ChoiceCursor);
+        host.Step(Press(PadButtons.Up | PadButtons.Down));
+        Assert.Equal(4, host.ChoiceCursor);                            // up: a fresh press wraps to the last line; down would have gone to line 3
+        host.Step(Press(PadButtons.Left | PadButtons.Right));
+        Assert.Equal(0, host.ChoiceCursor);                            // first before last
+        host.Step(Press(PadButtons.Down | PadButtons.Left));
+        Assert.Equal(3, host.ChoiceCursor);                            // down before first
+        host.Step(Press(PadButtons.Up | PadButtons.Right));
+        Assert.Equal(0, host.ChoiceCursor);                            // up before last
+    }
+
+    [Fact]
+    public void AWrapOfAHeldKeyIsNotKeptForAnotherKeyOrAWheelStepTheOtherWay()
+    {
+        // the wrap of Up is kept for a fresh press of Up or a wheel step up, and for nothing else (VA 0xA66E4..0xA6721)
+        GameHost host = AtTheChoice(FiveLinesScript);
+        host.Step(Press(PadButtons.Down));
+        Assert.Equal(0, host.ChoiceCursor);
+        host.Step(new InputFrame { Held = PadButtons.Up, Repeated = PadButtons.Up, Pointer = new PointerState(0, 0, false, default, default, -1) });
+        Assert.Equal(0, host.ChoiceCursor);                            // held Up with a wheel step down: Up is tried and its wrap dropped
+        host.Step(new InputFrame { Held = PadButtons.Up | PadButtons.Down, Repeated = PadButtons.Up | PadButtons.Down, Pressed = PadButtons.Down });
+        Assert.Equal(0, host.ChoiceCursor);                            // held Up with a fresh Down: the same, and Down is not tried
+        host.Step(new InputFrame { Held = PadButtons.Down, Repeated = PadButtons.Down, Pointer = new PointerState(0, 0, false, default, default, 1) });
+        Assert.Equal(4, host.ChoiceCursor);                            // a wheel step up wraps, whatever is held
+
+        // the same for Down (VA 0xA6838..0xA6857): its wrap is kept for a fresh press of Down or a wheel step down only
+        host.Step(new InputFrame { Held = PadButtons.Down | PadButtons.Left, Repeated = PadButtons.Down | PadButtons.Left, Pressed = PadButtons.Left });
+        Assert.Equal(4, host.ChoiceCursor);                            // held Down with a fresh Left: Down is tried, its wrap dropped, Left is not tried
+        host.Step(new InputFrame { Held = PadButtons.Down, Repeated = PadButtons.Down, Pointer = new PointerState(0, 0, false, default, default, -1) });
+        Assert.Equal(0, host.ChoiceCursor);                            // a wheel step down wraps
+    }
+
+    [Fact]
+    public void LeftAndRightGoToTheFirstAndTheLastUnlockedLine()
+    {
+        // VA 0xA6789..0xA67F2 (pressed bit 0x8000: the first unlocked line) and VA 0xA68CC..0xA692D (pressed bit 0x2000: the last one)
+        GameRig rig = Rig(ChoiceScript);                               // line 2 is locked
+        GameHost host = rig.Build();
+        host.NewGame(100);
+        rig.Run(h => h.ChoiceSelectable, 80);
+        host.Step(Press(PadButtons.Left));
+        Assert.Equal(-1, host.ChoiceCursor);                           // with no line highlighted the first-line key does nothing
+        host.Step(Press(PadButtons.Right));
+        Assert.Equal(1, host.ChoiceCursor);
+        host.Step(Repeat(PadButtons.Left));
+        Assert.Equal(1, host.ChoiceCursor);                            // a press, not a repeat
+        host.Step(Press(PadButtons.Left));
+        Assert.Equal(0, host.ChoiceCursor);
+
+        GameRig rig2 = Rig(FirstLockedScript);                         // line 0 is locked
+        GameHost host2 = rig2.Build();
+        host2.NewGame(100);
+        rig2.Run(h => h.ChoiceSelectable, 80);
+        host2.Step(Press(PadButtons.Right));
+        Assert.Equal(2, host2.ChoiceCursor);
+        host2.Step(Press(PadButtons.Left));
+        Assert.Equal(1, host2.ChoiceCursor);
+        host2.Step(Repeat(PadButtons.Right));
+        Assert.Equal(1, host2.ChoiceCursor);
     }
 
     [Fact]

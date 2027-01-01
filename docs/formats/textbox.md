@@ -90,7 +90,9 @@ movie build [H]. `tsuki.textbox.PROLOGUE_TRANSFORM` is the fitted movie mapping.
 1. **Text fade.** If the fade step (VA 0x1653E24) is <= 0: when the text alpha T (VA 0x86AA1C)
    is below 1, or F1103 ("window was closed", set by `_CLO2`/`_CLO3`) is non-zero, it sets
    T = 0 and step = 1/18 per frame (0x20B2EC = 0.0555556). Otherwise T = 1 and step = 0. Then
-   F1103 = 0. T only scales the **outline** alpha (section 6.3).
+   F1103 = 0 (VA 0x923F5), well before the handler's history push (VA 0x9291F): a message record
+   never holds the flag. T scales the outline alpha inside the block draw (section 6.3) and, on story
+   pages, the whole page text and the window pictures through the alpha of their lists (8.2).
 2. It copies the argument into the raw buffer VA 0x16537E0. End mode: `)` gives 0, `@n` gives
    1, `@e` gives 2 (text.md 5.2). It then `$`-expands the buffer into VA 0x16534E0.
 3. **Read check.** `read = (block <= 0xFB3 ? line <= readmax[block] : true)` (VA 0x924F5..),
@@ -465,6 +467,9 @@ or +0x22 read, as 0x781AB0 says for the current message). So the limit is text s
 are in the history record's s8 list, so saves carry them. The timer advances by 0xD47C0() per
 frame only while F1103 == 0, T == 1.0 and timer >= 0 (VA 0x55F8A), and becomes -1 once it is
 above the limit (VA 0x55FE2), giving alpha t/255 = 0.39. Config +0xA4 == 1 makes it -1 at once.
+While the page latch of "Display End of Page Instantly" is set (byte 0xDF0EF0, written by `_ZM`
+at VA 0x9256F; wait_model.md 4.3) the HUD replaces the value with 1.0 (VA 0x55FF7 and 0x56010,
+both to 0x56019): the earlier messages are not dimmed [E, package K60].
 A click that completes a reveal sets F823 - 1 timers from F859 to -1 (VA 0xA27FC..0xA2830,
 wait_model.md 5.2): the earlier messages only, so the message it completed still dims over its
 limit once the next one starts.
@@ -477,6 +482,10 @@ not; if that run reaches the current message, it is drawn at alpha 1 (VA 0x55D01
 ## 6. Block draw VA 0xC8F50 [E, EMU-672]
 
 `block_draw(block, flags, x, y, alpha, head, tail)`. The flags are OR-ed with the block flags.
+For the page text the HUD passes 1 for the name plate and the current message and the dim value for the
+earlier messages as `alpha`. Neither the window fade nor T is part of it: the message loop
+(VA 0x55CB0..0x560DD) never reads the window fade and reads T only to hold the dim timer while
+T is not 1 (5.8). Both fades reach the page text through the alpha of the nested list 0x1E (8.2) [E].
 
 ### 6.1 Placement
 
@@ -523,6 +532,10 @@ mode 0, +0xA3 0, +0xA4 0 [E]. The movie shows a dark outline and no shadow [V-mo
 Drawn only when F822 == 1 (set at the start of story scripts) and F1104 == 0 (`_WKST(F1104,eq,1)`
 hides it, 185 uses, for example the 00_02 prologue). Index `w = F1105` (English: F1109 if > 0);
 a second window F1111 (with F1112/F1113) draws the same way.
+The pictures go into a list of their own (0x1D, VA 0x54078). The HUD draws that list nested only
+while F1103 == 0 (VA 0x550F7 / 0x551D9) and with the alpha word of the page text list (8.2,
+VA 0x551F9..0x55809). So a hidden text hides the window at once, a text fade takes the window with
+it, and the window fade A enters twice: in the `alpha` column below and in the word [E].
 
 | w | picture | position | alpha |
 |---|---|---|---|
@@ -656,8 +669,13 @@ to 0 (0x92659).
 
 - **Text fade T** (VA 0x86AA1C; step VA 0x1653E24, applied per frame by 0x534A0, clamped to
   [0, 1]): `_ZM` fades in over 18 frames after a closed or hidden window. `_CLO4(ms)` starts a
-  fade-out with step `-16.6667/ms` (instant when ms <= 0 or fast-forward). `_CLO5(ms)` starts a
-  fade-in with `+16.6667/ms`. T scales only the outline alpha (6.3) [E].
+  fade-out with step `-16.6667/ms` (instant when ms <= 0, during a history scan, byte 0x174DE48, or a scene jump, word 0x120A6D2: VA 0x9A925, 0x9A92E, 0x9A9A2; the port takes fast-forward in place of the last two, K59, not changed). `_CLO5(ms)` starts a
+  fade-in with `+16.6667/ms`. T scales the outline alpha inside the block draw (6.3) and, on story
+  pages, the alpha word of the page text list 0x1E: `trunc(256 x 2 max(0, T - 0.5) x A x HUD alpha)`
+  (VA 0x554F1..0x555B9; F822 != 1: `trunc(256 x HUD alpha x A)`), by which the list executor multiplies
+  every vertex alpha byte, `(byte x word) >> 8` (text_vertical_scale.md 2.2). So the fill follows
+  `2 max(0, T - 0.5)`, the outline its square, and the whole page text is gone at T = 0.5 [E].
+  The window picture list 0x1D gets the same word (section 7).
 - **Window fade A** (VA 0xDF0730, target VA 0xDF0734): opening gives +0.06 per frame (16.7
   frames); closing -0.06. `_CLO3` gives -0.2604 per frame (about 4 frames) [E].
 - `_CLO2()` (VA 0x9A887): `0x75CD0(1)` (new page), close target, A = 0 at once, message length

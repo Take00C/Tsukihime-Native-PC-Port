@@ -41,7 +41,7 @@ public readonly record struct ChoiceDraw(string Kind, int Slot, double X, double
 
 /// <summary>
 /// The decoration of the choice screen that the PS4 draws around the option texts (system_flow.md 5.3, VA 0xA6E10): the vignette that dims the scene and
-/// the page text, the eight offset copies of the cursor line's text in cyan (the glow, cross-fading from the previous line), the underline and the lens
+/// the message window (the page text is drawn after it), the eight offset copies of the cursor line's text in cyan (the glow, cross-fading from the previous line), the underline and the lens
 /// flare of the cursor line, and, once a line is decided, the ring, the blue bands and the lens flare of the flash. The sheet is SELECT_PARTS (children
 /// 0..5 = textures 91..96), drawn 1 texel per pixel with the additive-alpha effect word 0xB (ps_add) except the vignette (word 0).
 /// </summary>
@@ -94,7 +94,7 @@ public sealed class ChoiceGlow(Func<int, (int Width, int Height)> sheetSize)
         }
     }
 
-    /// <summary>The vignette (texture 96, child 5) over the whole frame, before the lines: it dims the scene and the page text.</summary>
+    /// <summary>The vignette (texture 96, child 5) over the whole frame, before the lines: it dims the scene and the message window. The page text is drawn after the choice screen.</summary>
     public void DrawVignette(DisplayList list, in ChoiceView v)
     {
         (int w, int h) = sheetSize(5);

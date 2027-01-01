@@ -240,7 +240,8 @@ So a voiced `_ZM(...@n)` + `_MSAD(...)` waits for the voice at the end of the `_
 
 With the option on, every message that is not the last of its page (`_WNTY(0)`) ends in
 mode 2: no click. The next message follows in the first frame after this one is revealed and
-its voice has ended [V-frames]. The last message of the page (`_WNTY(1)`) still waits for a click. The menu label is the
+its voice has ended [V-frames]. The last message of the page (`_WNTY(1)`) still waits for a click. While the latch
+is set the earlier messages of the page are not dimmed (textbox.md 5.8). The menu label is the
 adv_state.md 9.2 mapping (V-emu of Config_FromMenu); the effect is [V-emu]. Worked example in
 12.1.
 

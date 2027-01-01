@@ -235,10 +235,40 @@ public static class MessageWindow
         throw new ArgumentOutOfRangeException(nameof(slot), $"slot {slot} is not a message-window slot");
     }
 
+    /// <summary>The alpha word of a nested list that is drawn as it is (the builder 0xDCEC0 stores 0x100; the executor takes the alpha path only up to 255).</summary>
+    public const int ListOpaque = 256;
+
     /// <summary>
-    /// The window picture drawn by the HUD (VA 0x540A5..0x54492; F822 == 1, F1104 == 0): index 0..2 is the
+    /// The alpha word the HUD gives the nested page text list 0x1E (VA 0x554F1..0x555B9, text_vertical_scale.md 2.1): on story pages (F822 == 1)
+    /// <c>trunc(256 x 2 max(0, T - 0.5) x window fade x HUD alpha)</c> with T the text fade, otherwise (VA 0x55565) <c>trunc(256 x HUD alpha x window fade)</c>;
+    /// float32, in the HUD's order. The HUD alpha (0x781148) is not modelled and counts as 1, as for the click-wait icon.
+    /// </summary>
+    public static int PageListAlpha(bool storyPage, float textFade, float windowFade)
+    {
+        float a = windowFade;
+        if (storyPage)
+        {
+            a = MathF.Max(0f, textFade - 0.5f);
+            a += a;
+            a *= windowFade;
+        }
+
+        return (int)(a * 256f);
+    }
+
+    /// <summary>
+    /// A packed colour (alpha in the top byte) inside a nested list drawn with the alpha word <paramref name="listAlpha"/> (executor 0xD9E10 case 9,
+    /// text_vertical_scale.md 2.2): above 255 the list is drawn as it is; otherwise 0xDA780 turns every vertex alpha byte into <c>(byte x word) >> 8</c>
+    /// (VA 0xDA9BF..0xDAA11). The colour bytes stay.
+    /// </summary>
+    public static uint NestedAlpha(uint rgba, int listAlpha) =>
+        listAlpha > 255 ? rgba : (rgba & 0x00FFFFFFu) | ((((rgba >> 24) * (uint)Math.Max(listAlpha, 0)) >> 8) << 24);
+
+    /// <summary>
+    /// The window picture the HUD puts into the window list 0x1D (VA 0x540A5..0x54492; F822 == 1, F1104 == 0): index 0..2 is the
     /// full-screen 1920 x 1080 overlay with alpha opacity / 255 * fade, index 3..55 a speech bubble with alpha
-    /// 0.784314 * fade. Null for an index past 55.
+    /// 0.784314 * fade. Null for an index past 55. This is the picture's own colour: the list is drawn only while F1103 == 0 and with
+    /// the alpha word of <see cref="PageListAlpha"/> on top (GameHost.DrawWindow).
     /// </summary>
     public static WindowDraw? WindowFor(int index, int opacity = 255, double fade = 1.0, int xoffIdx = 0, int yoffIdx = 0)
     {

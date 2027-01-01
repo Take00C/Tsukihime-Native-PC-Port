@@ -465,7 +465,8 @@ tables, DISP_PARTS.
   counters per frame (v = text speed, default 35 -> 28.6 glyphs/s; v <= 0 = instant) and the last
   about 3 glyphs fade in; text fade T over 18 frames after a closed window; window fade 0.06 per
   frame (`_CLO3`: -0.2604 per frame); `_CLO4(ms)` / `_CLO5(ms)` fade out / in.
-- **Window pictures** (textbox 7): drawn when F822 == 1 and F1104 == 0; index `w = F1105`
+- **Window pictures** (textbox 7): drawn when F822 == 1 and F1104 == 0, only while F1103 == 0, and with the alpha word of the
+  page text list (textbox 8.2), so the window fade enters twice and a text fade takes the window with it; index `w = F1105`
   (English: F1109 if > 0): 0..2 = DISP_PARTS children 11..13 (full-screen dark overlays) at
   window opacity, 3..32 speech bubbles (only the QA scripts), 33..55 stretched bubbles.
 

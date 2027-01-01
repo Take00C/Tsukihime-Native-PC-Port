@@ -166,6 +166,26 @@ public sealed class StoryScreenTests
     }
 
     [Fact]
+    public void ClickingTheOwnLineOfAWrappedContinuationReplaysItsVoice()
+    {
+        var services = new PreviewServices(Language.Ja);
+        services.SetBacklog([new BacklogPage([
+            new BacklogMessage(Encoding.UTF8.GetBytes(new string('あ', 27)), 0, 5),
+            new BacklogMessage("@xああ"u8.ToArray(), 63, 6),
+            new BacklogMessage("あ"u8.ToArray(), 0, 7)])]);
+        UiRoot root = UiTestKit.Root(services);
+        Assert.True(root.OpenBacklog());
+        UiTestKit.Run(root, 30);
+
+        // the second glyph of the continuation is alone on the line under the one it shares with the message before
+        DrawCmd own = BacklogGlyphs(root)[28];
+        UiTestKit.Point(root, own.V0.X + 8f, own.V0.Y + 8f, click: true);
+        Assert.Contains("backlog voice 6", services.Calls);
+        Assert.DoesNotContain("backlog voice 5", services.Calls);
+        Assert.DoesNotContain("backlog voice 7", services.Calls);
+    }
+
+    [Fact]
     public void TheReplayShortcutPlaysTheFirstVoiceOfThePage()
     {
         (UiRoot root, PreviewServices s, _) = OpenBacklog();

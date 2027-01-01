@@ -537,14 +537,19 @@ highlighted until the player moves or hovers. N is the **choice-point number**. 
 | phase | behaviour |
 |---|---|
 | 0 | alpha 0x17506A8 += 0.04 * dt to 1 (25 frames), then clear the per-line "drawn" flags, phase 1 |
-| 1 | text reveal: each line's head 0x1750660[k] grows (0x56160) up to 768. Decide (mask 0 / click / 0xE3A10 & 0x100) or all lines drawn -> every head = 768, phase 2, widgets group 13 on |
+| 1 | waits for the text reveal. The heads 0x1750660[k] grow in the draw routine at every call, so in every phase and from the first frame of phase 0 (5.3; 0x56160, up to 768). Decide (mask 0 / click / 0xE3A10 & 0x100) -> every head = 768 (VA 0xA653F), then as for the flags. Every "drawn" flag 0x175068C[k] set -> phase 2, widgets group 13 on (VA 0xA65AF), the heads untouched. The draw stores flag k when the block draw of line k returned 1 (VA 0xA7128..0xA7138): its last record was drawn opaque, which with head == tail is head >= its counter (a record is skipped only when its counter is above the head, VA 0xC95A0..0xC95A4, and is opaque when head - tail <= 0, VA 0xC95BC..0xC95D0; the return value, VA 0xC9E04). So phase 2 starts in the update after the draw that showed the last glyph; that update returns at once (VA 0xA65DE), and the one after it is the first that reads a key |
 | 2 | **select** (details below) |
 | 3 | decided: SE 3 is already played; the flash 0x17506AC was set to 1 (0xA6686). Per frame (VA 0xA648D..0xA64DC) alpha 0x17506A8 -= 0.028 * dt (clamped at 0) and flash -= 0.02 * dt. When **flash <= 0**: count = 0, flash = 0, free the textures, mode off |
 
 Phase 2 (select). Action masks are read via `*0xDB8778`; pressed = word +0x20 and repeat =
-word +0x18 of `*0xDC7BC0`; option = dword 0x17506C4 = (0xDF29EC == 0).
+word +0x18 of `*0xDC7BC0`; option = dword 0x17506C4 = (0xDF29EC == 0). Dword 0xDF29EC is 1 only
+while a pointer press that began inside x 0x79..0x207, y 0x7D..0x143 has been held for 8 calls
+of 0x603D0 or more (VA 0x6049B, 0x604F4; 0 at 0x603C5, 0x604B5 and 0x60D42), so the option is
+normally set [E, package K59].
 
 - Pointer hover over widget 0xD5 + k sets the cursor. It is ignored when line k is locked.
+- Nothing below is read while the backlog is shown (word 0x17DB236) or the window fade
+  0xDF0730 is <= 0 (VA 0xA63A6..0xA63C6, to 0xA685D). The hover above is.
 - **Decide**, only when the cursor is >= 0: mask 0, left click (pointer bit 1), or 0xE3A10()
   bit 0x100. Then:
   - The chosen `_SELR` id goes into the result variable (F array for `_D`, Z array for `Z`).
@@ -555,9 +560,24 @@ word +0x18 of `*0xDC7BC0`; option = dword 0x17506C4 = (0xDF29EC == 0).
 - **Down**: repeat bit 0x4000, mask 3, wheel < 0, 0xE3A10() bit 0x200, or pressed bit 0x4000
   with the option.
 - Up and down wrap and **skip locked lines**. From -1 either one goes to the first unlocked
-  line (VA 0xA66AD).
+  line (VA 0xA66AD). With every line locked the search ends on the last line, a locked one, and
+  Decide takes it (VA 0xA66BE..0xA66DD, 0xA6812..0xA6831); no list of the game is like that (of
+  its 170 lists 4 have locked lines, 6 lines in all).
+- A wrap is kept only for a fresh press (the pressed bit, or the pressed word of the mask) or a
+  wheel step. Otherwise the old cursor is written back (VA 0xA66E4..0xA6721 for Up, where the
+  new line lies below the old one, which includes -1 to line 0; VA 0xA6838..0xA6857 for Down):
+  a held key stops at the end of the list.
 - **First / last** unlocked line: mask 4 / mask 5 (pressed bits 0x8000 / 0x2000 with the
-  option), VA 0xA67AE / 0xA68E4.
+  option), VA 0xA67AE / 0xA68E4. With the cursor at -1 the first-line code tests the byte
+  before the table of locked lines, the high byte of the result variable's index (word
+  0x175064A), and does nothing when it is 0.
+- The port follows this section and 5.3 since package K59 (v0.1.14). Before, it revealed the
+  lines only in phase 1 and ended that phase 3 counters after the last glyph, dropped the chosen
+  line once the alpha was 0, took Up from -1 to the last line, wrapped on a held key and had no
+  first / last keys. Left as they were (K59 section 4): the port makes a move before it tests
+  Decide, leaves the cursor at -1 in a list with every line locked, judges a wrap against the
+  line that a hover of the same frame set, reads Decide and the keys while the window fade is
+  0, and shows every glyph from phase 2 on where the PS4 leaves the heads as they are.
 - A cursor change (VA 0xA685D..0xA6896, only when the new value differs) does four things:
   - stores the **old cursor in u16 0x17506A4** ("previous cursor"; the setup 0xA5E0F sets it
     to -1);
@@ -571,15 +591,24 @@ Frame counts [F]: phase 0 takes 25 frames. In phase 3 the alpha reaches 0 after 
 frames, and the phase ends on frame **51**, when the flash reaches <= 0 (float32: 50 steps
 leave 4e-7). `choice_decision_frames()` gives both.
 
-### 5.3 Choice draw list (VA 0xA6E10, called by the HUD 0x53CF0 at 0x5511D after the page text) [E, V render]
+### 5.3 Choice draw list (VA 0xA6E10, called by the HUD 0x53CF0 at 0x5511D) [E, V render]
 
-`a` = HUD alpha x (1 - 0x6F430()) x 0x17506A8. `x0` = 87 (ja / zc / zt) or 30 (en); `y_k` =
+Draw order [E, package K59]: the HUD fills the page text list 0x1E first, but it emits that list's
+record last. In the parent list the order is the record of the window list 0x1D (VA 0x55809), then
+these choice draws (VA 0x5511D), then the record of the page text list (VA 0x555C1). So the vignette
+darkens the scene and the message window, and the page text lies on top of it. Up to v0.1.13 the
+port drew the page text under the vignette.
+
+`a` = HUD argument x (1 - 0x6F430()) x 0x17506A8. The HUD argument is the window fade 0xDF0730 x the
+HUD alpha 0x781148 (VA 0x5510D..0x55115), and nothing of the message box, this list included, is
+drawn while the window fade is 0 (VA 0x54059). The port leaves the window fade out of `a` (K59,
+not changed). `x0` = 87 (ja / zc / zt) or 30 (en); `y_k` =
 y0 + 26.02 k (float32 accumulation); `c` = cursor (u16 0x17506A2), `p` = previous cursor (u16
 0x17506A4), `h` = highlight (0x17506B4).
 
 ```
 SetCanvas(640, 448); SetColor(a); SetScale(1/3, 0.41481)
-TexDraw(96 = SELECT_PARTS child 5 vignette, 0x10, blend 0, 0, 0)       # dims scene and page text
+TexDraw(96 = SELECT_PARTS child 5 vignette, 0x10, blend 0, 0, 0)       # dims scene and window
 SetCanvas(640, 344.7)                                                  # VA 0xA6F3C
 for k in 0 .. count-1:                                                 # VA 0xA70BC..0xA709F
     d = 0x56160(1); head[k] = 768 if d >= 768 else (head[k] + d if head[k] < 768 else head[k])
@@ -684,7 +713,9 @@ _PGST(44);...;_ATSV(1);_SELR(0,$042569);_SELR(1,$042570);_SELR(2,$042571);_SELD(
 Renders `choice_01_00_ARC01_1_{en,ja}_cursor{none,1}.png`. They are drawn on black, because
 the real scene is a layer composite that belongs to the layers gap.
 
-- The three page messages appear dimmed to grey by the vignette.
+- The three page messages appear dimmed to grey by the vignette. That is the order of these
+  renders, not the PS4's: the page text list is drawn after the choice draws (see the draw order
+  above), so on the console the vignette does not dim it.
 - The three choice lines appear in white below them, two line pitches lower.
 - With cursor 1, the second line is cyan with a soft glow, a thin cyan underline runs from the
   left margin across the line, and a bright spark sits at its left end.
@@ -865,7 +896,7 @@ Review repair, 2026-10-25 (each check was run; section 10 lists the issues):
 1. Exact shader math for draw-effect ids 0xB and 0x34 (compositing_transitions_shaders). The
    renders use additive blending.
 2. Game input bit space: the 0x860 skip mask, the action-mask indices 0..9 used by the title
-   and choice input, and the option at 0xDF29EC that changes the choice decide buttons
+   and choice input, and what else the dword 0xDF29EC changes (5.2: it is 1 during a pointer drag)
    (adv_system_state).
 3. Font-page texture mode, which sets the glyph height on the 640 x 344.7 choice canvas (5.6;
    textbox.md 12.1).

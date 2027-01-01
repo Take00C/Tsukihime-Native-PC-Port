@@ -94,6 +94,44 @@ public sealed class PageDimmingTests
     }
 
     [Fact]
+    public void WithThePageShownAtOnceTheEarlierMessagesStayBright()
+    {
+        // "display to the end of the page at once" is latched by the first message of a page into byte 0xDF0EF0 (VA 0x9256F). While the byte is set the HUD
+        // replaces the dim value of every earlier message with 1.0 (VA 0x55FF7 and 0x56010, both to 0x56019)
+        string script = Page + "_ZM00101($000001@e);" + Next + "_ZM00201($000002@e);" + Next + "_ZM00301($000003@e);_WTTM(4000,1);_END_();";
+        GameHost host = Start(script, out GameRig rig);
+        host.Config.PageEndInstantUnseen = 1;
+        rig.Run(h => h.PageMessages.Count == 3, 600);
+        Assert.Equal(3, host.PageMessages.Count);
+        Assert.True(host.Wait.PageLatch);
+        List<double> rows = [];
+        for (int i = 0; i < 100; i++)                                // far past the 42 frames in which unread text dims
+        {
+            rows = RowAlphas(host);
+        }
+
+        Assert.Equal([1.0, 1.0, 1.0], rows);
+
+        // without the option the same page dims its two earlier messages
+        GameHost plain = Start(script, out GameRig rig2);
+        for (int i = 0; i < 4 && plain.PageMessages.Count < 3; i++)
+        {
+            rig2.Run(h => (h.Wait.Bits & WaitBits.Shown) != 0, 600);
+            plain.Step(new InputFrame { Pressed = PadButtons.Decide });
+        }
+
+        rig2.Run(h => h.PageMessages.Count == 3, 600);
+        Assert.False(plain.Wait.PageLatch);
+        for (int i = 0; i < 100; i++)
+        {
+            rows = RowAlphas(plain);
+        }
+
+        Assert.Equal(3, rows.Count);
+        Assert.True(rows[0] < 0.5 && rows[1] < 0.5 && rows[2] == 1.0, $"without the option: {string.Join(", ", rows)}");
+    }
+
+    [Fact]
     public void ReadTextDimsTheMessageBeforeInEighteenFrames()
     {
         string script = Page + "_ZM00101($000001@e);" + Next + "_ZM00201($000002@e);_WTTM(4000,1);" + Next + "_ZM00301($000003@e);_END_();";

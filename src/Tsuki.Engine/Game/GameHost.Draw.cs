@@ -8,7 +8,7 @@ using Tsuki.Engine.Vm.Variables;
 namespace Tsuki.Engine.Game;
 
 // The frame's display list (wait_model.md 13 step 4; textbox.md 5.8, 6, 7; system_flow.md 5.3): the stage with its transition, the movie, the message
-// window, the page text, the click icon, the choice lines. The quads are in the 1920 x 1080 frame; text quads are the block draw's quads times 3 in x
+// window, the choice screen, the page text, the click icon. The quads are in the 1920 x 1080 frame; text quads are the block draw's quads times 3 in x
 // and times 3.1339 (page text, 1.3 * 1080 / 448) or 3.1332 (the choice canvas, 1080 / 344.7) in y (docs/research/text_vertical_scale.md). Textures: glyph pages by (language, page); UI sheets as one whole-sheet quad (tile -1, uv 0..1) because the sheet's
 // own size is not known here.
 public sealed partial class GameHost
@@ -34,8 +34,8 @@ public sealed partial class GameHost
     }
 
     /// <summary>
-    /// How many commands of the list the last <see cref="Step"/> drew were the scene (layers, transition, movie); the message window, the page text and the
-    /// choice lines follow. The menus that cover the story keep only the scene (the message text is hidden under them; package K6).
+    /// How many commands of the list the last <see cref="Step"/> drew were the scene (layers, transition, movie); the message window, the choice screen and
+    /// the page text follow. The menus that cover the story keep only the scene (the message text is hidden under them; package K6).
     /// </summary>
     public int SceneCommandCount { get; private set; }
 
@@ -53,26 +53,31 @@ public sealed partial class GameHost
         LastClickIcon = default;
         if (Phase == GamePhase.Running)
         {
+            // the HUD's order (VA 0x53CF0): the record of the window list 0x1D (VA 0x55809), the choice screen into the parent list (VA 0x5511D), then the record of
+            // the page text list 0x1E (VA 0x555C1). The vignette of the choice screen so darkens the scene and the window, and the page text lies on top of it
             if (!_windowHidden)
             {
                 DrawWindow(list);
-                DrawPage(list);
             }
 
             if (ChoiceOpen)
             {
                 DrawChoice(list);
             }
+
+            if (!_windowHidden)
+            {
+                DrawPage(list);
+            }
         }
     }
 
-    private static void AddQuad(DisplayList list, TextureRef tex, double x0, double y0, double x1, double y1, float u0, float v0, float u1, float v1, uint rgba, int effectWord = 0, byte? pageOpacity = null)
+    private static void AddQuad(DisplayList list, TextureRef tex, double x0, double y0, double x1, double y1, float u0, float v0, float u1, float v1, uint rgba, int effectWord = 0)
     {
         list.Add(new DrawCmd
         {
             Kind = DrawKind.TexturedQuad,
             Texture = tex,
-            PageOpacity = pageOpacity,
             V0 = new Vertex((float)x0, (float)y0, u0, v0, rgba),
             V1 = new Vertex((float)x1, (float)y0, u1, v0, rgba),
             V2 = new Vertex((float)x0, (float)y1, u0, v1, rgba),
@@ -98,10 +103,17 @@ public sealed partial class GameHost
         return size;
     }
 
-    /// <summary>The window picture (HUD VA 0x53F33..0x54492): drawn when F822 == 1 and F1104 == 0.</summary>
+    /// <summary>
+    /// The window picture (HUD VA 0x53F33..0x54492): drawn when F822 == 1, F1104 == 0 and F1103 == 0, with the alpha word of the page text list, and not at all
+    /// when that word is 0.
+    /// </summary>
     private void DrawWindow(DisplayList list)
     {
-        if (F(822) != 1 || F(1104) != 0 || Wait.WindowAlpha <= 0f)
+        // The window pictures are a list of their own (0x1D) that the HUD draws nested only while the text is not hidden (F1103 == 0, VA 0x550F7 / 0x551D9), with
+        // the alpha word of the page text list (VA 0x551F9..0x55809). The picture's own colour already holds the window fade (VA 0x541FD), so that fade enters
+        // twice, and on a text fade the picture goes with the text.
+        int listAlpha = MessageWindow.PageListAlpha(storyPage: true, _textFade, Wait.WindowAlpha);
+        if (F(822) != 1 || F(1104) != 0 || F(1103) != 0 || listAlpha <= 0)
         {
             return;
         }
@@ -119,7 +131,7 @@ public sealed partial class GameHost
         double x1 = x0 + (sw * win.ScaleX);
         double y1 = y0 + (sh * win.ScaleY);
         TextureRef tex = TextureRef.ForUiTile(UiSet.DispParts, _language, win.DispChild, WholeSheet);
-        AddQuad(list, tex, x0, y0, x1, y1, 0, 0, 1, 1, Pack(255, 255, 255, win.Alpha));
+        AddQuad(list, tex, x0, y0, x1, y1, 0, 0, 1, 1, MessageWindow.NestedAlpha(Pack(255, 255, 255, win.Alpha), listAlpha));
     }
 
     private static int PageOf(int tex) => tex - 0x21;
@@ -129,11 +141,10 @@ public sealed partial class GameHost
     /// with 3 px per unit in x and <paramref name="scaleY"/> px per unit in y (glyph heights included); the pixel offsets are added after the scale
     /// (the HUD adds its quake offsets to the nested list after the 1.3 scale).
     /// </summary>
-    private void AddBlock(DisplayList list, TextBlock block, double x, double y, double alpha, double head, double tail, double scaleY = PageScaleY, double offsetXPx = 0.0, double offsetYPx = 0.0, int? drawFlags = null, byte? pageOpacity = null)
+    private void AddBlock(DisplayList list, TextBlock block, double x, double y, double alpha, double head, double tail, double scaleY = PageScaleY, double offsetXPx = 0.0, double offsetYPx = 0.0, int? drawFlags = null, int listAlpha = MessageWindow.ListOpaque)
     {
         int flags = drawFlags ?? (BlockDraw.Always | (Config.Text28 != 0 ? BlockDraw.Shadow : 0) | (Config.TextDraw26 != 0 ? BlockDraw.Outline : 0));
-        double outlineFade = pageOpacity.HasValue ? 1.0 : _textFade;
-        List<Quad> quads = BlockDraw.BlockQuads(block, (float)x, (float)y, flags, alpha, head, tail, outlineFade, Config.TextDraw26 != 0, Config.TextAnimations == 1, _language);
+        List<Quad> quads = BlockDraw.BlockQuads(block, (float)x, (float)y, flags, alpha, head, tail, _textFade, Config.TextDraw26 != 0, Config.TextAnimations == 1, _language);
         foreach (Quad q in quads)
         {
             int page = PageOf(q.Tex);
@@ -153,8 +164,7 @@ public sealed partial class GameHost
                 (float)(q.V0 / pw),
                 (float)((q.U1 + 1) / pw),
                 (float)((q.V1 + 1) / pw),
-                Pack(q.R, q.G, q.B, q.Alpha),
-                pageOpacity: pageOpacity);
+                MessageWindow.NestedAlpha(Pack(q.R, q.G, q.B, q.Alpha), listAlpha));
         }
     }
 
@@ -190,7 +200,9 @@ public sealed partial class GameHost
 
         (double X, double Y)[] pos = PageOrigins();
         (double qx, double qy) = Stage.MessageQuake.Active ? (Stage.MessageQuake.X, Stage.MessageQuake.Y) : (0.0, 0.0);
-        // the quake offsets are 640 x 448 canvas units added after the (1, 1.3) scale; the converting instruction truncates them (text_vertical_scale.md 3)
+        // the quake offsets are 640 x 448 canvas units added after the (1, 1.3) scale; the converting instruction truncates them (text_vertical_scale.md 3).
+        // That is the rule of the other quake of the message box (0xDF08B8 / 0xDF08B4): the PS4 adds the _MSQK offsets to each block, not truncated (package K59,
+        // found and not changed)
         double offX = Math.Truncate(qx) * TextScale;
         double offY = Math.Truncate(qy) * HudUnitY;
 
@@ -199,18 +211,24 @@ public sealed partial class GameHost
         // (VA 0x550F7 / 0x551D9: the history loop at 0x55930 runs only with F1103 == 0) only then (package K15: the last message used to stay over a story movie)
         if (F(1103) == 0)
         {
-            // When the window and text open together, use the lower opacity once to avoid a double fade.
-            byte opacity = (byte)Math.Clamp(MathF.Round(255f * MathF.Min(Wait.WindowAlpha, _textFade)), 0f, 255f);
-            DrawNamePlate(list, pos[^1], offX, offY, opacity);
-            for (int j = 0; j < _page.Count; j++)
+            // The window fade and the text fade T reach the page text only through the alpha word of its nested list, which scales the fill, the outline and
+            // the shadow of the name plate and of every message alike. The block draws get the dim of the earlier messages and nothing else: the HUD's message
+            // loop (VA 0x55CB0..0x560DD) puts neither fade into their alpha (it reads T only to hold the dim timer). The outline keeps its own
+            // 2 max(0, T - 0.5) inside the block draw (textbox.md 6.3), so on a text fade it is weaker than the fill and both are gone at T = 0.5. At a word of 0
+            // every vertex alpha is 0: nothing is added.
+            int listAlpha = MessageWindow.PageListAlpha(F(822) == 1, _textFade, Wait.WindowAlpha);
+            if (listAlpha > 0)
             {
-                PageMessage m = _page[j];
-                bool current = j == _page.Count - 1;
-                double alpha = current ? 1.0 : DimAlpha(j);
-
-                double head = current ? Wait.Head : BlockDraw.RevealAll;
-                double tail = current ? Wait.Tail : BlockDraw.RevealAll;
-                AddBlock(list, m.Block, pos[j].X, pos[j].Y, alpha, head, tail, PageScaleY, offX, offY, pageOpacity: opacity);
+                DrawNamePlate(list, pos[^1], offX, offY, listAlpha);
+                for (int j = 0; j < _page.Count; j++)
+                {
+                    PageMessage m = _page[j];
+                    bool current = j == _page.Count - 1;
+                    double alpha = current ? 1.0 : DimAlpha(j);
+                    double head = current ? Wait.Head : BlockDraw.RevealAll;
+                    double tail = current ? Wait.Tail : BlockDraw.RevealAll;
+                    AddBlock(list, m.Block, pos[j].X, pos[j].Y, alpha, head, tail, PageScaleY, offX, offY, listAlpha: listAlpha);
+                }
             }
         }
 
@@ -259,16 +277,22 @@ public sealed partial class GameHost
 
     private void DrawChoice(DisplayList list)
     {
-        if (VarState.ChoiceMode != ChoiceMode.List || _choiceAlpha <= 0f)
+        if (VarState.ChoiceMode != ChoiceMode.List)
         {
             return;
         }
 
+        // the vignette, the glow, the underline, the flare and the effects of the decided line carry the alpha of the choice screen and are gone with it; the
+        // text of a line does not (VA 0xA7111), so the chosen line stays for all 51 frames of the decided phase (system_flow.md 5.3)
+        bool faded = _choiceAlpha <= 0f;
         double x0 = _language == Language.En ? 30.0 : 87.0;
         double y0 = ChoiceFirstY();
         var view = new ChoiceView(_choicePhase, _cursor, _previousCursor, _choiceAlpha, _choiceHighlight, _choiceFlash, x0, y0, TextScale, ChoiceScaleY);
         _glow.Trace = ChoiceTrace is { } trace ? trace.Add : null;
-        _glow.DrawVignette(list, view);
+        if (!faded)
+        {
+            _glow.DrawVignette(list, view);
+        }
         int flags = 0x1020 | (Config.Text28 != 0 ? 0x10 : 0);
         for (int k = 0; k < _lines.Count; k++)
         {
@@ -288,10 +312,16 @@ public sealed partial class GameHost
             }
 
             // the glow of the cursor line and of the line it came from, the underline and the flare (system_flow.md 5.3)
-            _glow.DrawLine(list, view, k, GlowText, (block, bx, by, alpha) => AddBlock(list, block, bx, by, alpha, BlockDraw.RevealAll, BlockDraw.RevealAll, ChoiceScaleY, drawFlags: 0));
+            if (!faded)
+            {
+                _glow.DrawLine(list, view, k, GlowText, (block, bx, by, alpha) => AddBlock(list, block, bx, by, alpha, BlockDraw.RevealAll, BlockDraw.RevealAll, ChoiceScaleY, drawFlags: 0));
+            }
         }
 
-        _glow.DrawDecided(list, view);
+        if (!faded)
+        {
+            _glow.DrawDecided(list, view);
+        }
     }
 
     /// <summary>When set, every draw of the choice screen is appended here in the engine's own units (the tests compare it with the oracle).</summary>

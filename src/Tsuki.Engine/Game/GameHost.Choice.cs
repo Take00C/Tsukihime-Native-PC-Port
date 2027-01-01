@@ -326,6 +326,13 @@ public sealed partial class GameHost
         ChoiceDecided?.Invoke(kind, n, value, cursor);
     }
 
+    /// <summary>
+    /// What the block draw returns for a choice line (VA 0xC8F50, stored per line at VA 0xA7138): 1 when the last record was drawn opaque. A record is
+    /// skipped only when its counter is above the head (VA 0xC95A0..0xC95A4); head and tail are the same for a choice line, so every other record is
+    /// opaque (VA 0xC95BC..0xC95D0) and the 3 counters of fade the page text has are not there.
+    /// </summary>
+    internal static bool LineDrawn(float head, int lastCtr) => head >= lastCtr;
+
     /// <summary>The choice code of one frame (VA 0xA6180 / 0xA6940; system_flow.md 5.2).</summary>
     private void UpdateChoice(in InputFrame input, int dt)
     {
@@ -337,6 +344,19 @@ public sealed partial class GameHost
 
         _choiceHighlight = MathF.Min(1f, _choiceHighlight + 0.1f);
         _glow.Tick(dt);
+
+        // the head the last draw used: that draw stores for each line whether its last glyph was drawn (VA 0xA7128..0xA7138), and phase 1 reads these flags
+        // in the next update (VA 0xA62FD..0xA6328)
+        float drawnHead = _choiceHead;
+        if (_choicePhase < 2 && VarState.ChoiceMode == ChoiceMode.List)
+        {
+            // the line loop of the choice screen advances the heads at every call, whatever the phase (VA 0xA70BC..0xA70EA): the lines are revealed while the
+            // screen fades in, and phase 1 only waits for the rest of them
+            WaitConfig cfg = WaitConfig.From(Config);
+            float speed = WaitModel.RevealSpeed(cfg, Wait.ReadSel);
+            _choiceHead = speed >= WaitState.Instant ? WaitState.Instant : _choiceHead + (speed * dt);
+        }
+
         switch (_choicePhase)
         {
             case 0:
@@ -350,14 +370,11 @@ public sealed partial class GameHost
                 break;
             case 1:
             {
-                WaitConfig cfg = WaitConfig.From(Config);
-                float speed = WaitModel.RevealSpeed(cfg, Wait.ReadSel);
-                _choiceHead = speed >= WaitState.Instant ? WaitState.Instant : _choiceHead + (speed * dt);
                 bool allDrawn = true;
                 foreach (ChoiceLine l in _lines)
                 {
                     int last = l.Block is { Records.Length: > 0 } b ? b.Records[^1].Ctr : 0;
-                    allDrawn &= _choiceHead >= last + 3f;
+                    allDrawn &= LineDrawn(drawnHead, last);
                 }
 
                 if (allDrawn || (input.Pressed & PadButtons.Decide) != 0 || (input.Pointer.Pressed & PointerButtons.Left) != 0)
@@ -384,23 +401,81 @@ public sealed partial class GameHost
         }
     }
 
+    // The next unlocked line from <paramref name="from"/> in steps of <paramref name="step"/>, wrapping at both ends; <paramref name="from"/> when there is none.
+    private int NextUnlocked(int from, int step, int count)
+    {
+        int c = from;
+        for (int tries = 0; tries < count; tries++)
+        {
+            c += step;
+            c = c >= count ? 0 : c < 0 ? count - 1 : c;
+            if (!LineLocked(c))
+            {
+                return c;
+            }
+        }
+
+        return from;
+    }
+
+    private bool LineLocked(int k) => VarState.ChoiceMode == ChoiceMode.List && (uint)k < (uint)_lines.Count && _lines[k].Locked;
+
     private void SelectInput(in InputFrame input)
     {
+        // one move a frame, tried in this order: up, down, first, last (VA 0xA640E..0xA692D; system_flow.md 5.2)
         int count = Math.Max(VarState.ChoiceCount, _lines.Count);
-        bool up = (input.Repeated & PadButtons.Up) != 0 || input.Pointer.Wheel > 0;
-        bool down = (input.Repeated & PadButtons.Down) != 0 || input.Pointer.Wheel < 0;
-        if (up || down)
+        int wheel = input.Pointer.Wheel;
+        int old = _cursor;
+        int c = old;
+        if ((input.Repeated & PadButtons.Up) != 0 || wheel > 0)
         {
-            int c = _cursor;
-            for (int tries = 0; tries < count; tries++)
+            // with no line highlighted the search runs forward from line 0 (VA 0xA6448 -> 0xA66AD), else backward (VA 0xA6451..0xA6488). A wrap, the new line
+            // lying below the old one, is kept only for a fresh press or a wheel step: a held key stops at the top (VA 0xA66E4..0xA6721)
+            c = old < 0 ? NextUnlocked(-1, 1, count) : NextUnlocked(old, -1, count);
+            if (c > old && (input.Pressed & PadButtons.Up) == 0 && wheel <= 0)
             {
-                c = up ? (c <= 0 ? count - 1 : c - 1) : (c >= count - 1 ? 0 : c + 1);
-                if (VarState.ChoiceMode != ChoiceMode.List || !_lines[c].Locked)
-                {
-                    SetCursor(c);
-                    break;
-                }
+                c = old;
             }
+        }
+        else if ((input.Repeated & PadButtons.Down) != 0 || wheel < 0)
+        {
+            // forward (VA 0xA67F4..0xA6831); a held key stops at the bottom (VA 0xA6838..0xA6857)
+            c = NextUnlocked(old, 1, count);
+            if (c < old && (input.Pressed & PadButtons.Down) == 0 && wheel >= 0)
+            {
+                c = old;
+            }
+        }
+        else if ((input.Pressed & PadButtons.Left) != 0)
+        {
+            // the first unlocked line (pressed bit 0x8000, VA 0xA6789..0xA67F2). With no line highlighted the PS4 tests the byte before its table of locked
+            // lines, the high byte of the result variable's index (word 0x175064A): 0 for an index below 256, and then nothing happens
+            if (old >= 0)
+            {
+                int first = 0;
+                while (first < count && LineLocked(first))
+                {
+                    first++;
+                }
+
+                c = first < count ? first : old;
+            }
+        }
+        else if ((input.Pressed & PadButtons.Right) != 0)
+        {
+            // the last unlocked line (pressed bit 0x2000, VA 0xA68CC..0xA692D)
+            int last = count - 1;
+            while (last >= 0 && LineLocked(last))
+            {
+                last--;
+            }
+
+            c = last >= 0 ? last : old;
+        }
+
+        if (c != old)
+        {
+            SetCursor(c);
         }
 
         if (_cursor >= 0 && ((input.Pressed & PadButtons.Decide) != 0 || (input.Pointer.Pressed & PointerButtons.Left) != 0))

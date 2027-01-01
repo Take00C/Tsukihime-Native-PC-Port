@@ -169,7 +169,7 @@ The type 9 record's (x, y), in 640 x 448 canvas units, added **after** the 1.3 s
 
 ```
 (sx, sy) = shake (0xDF0720, 0xDF0724), or (0, 0) when bit 0 of byte 0xDF07C8 | 0xDF07CC is set
-(qx, qy) = message-window quake: x 0xDF08B8, y 0xDF08B4 (0x52F80, sin-based; mode 0xDF08BC:
+(qx, qy) = a quake of the message box, not _MSQK (K59): x 0xDF08B8, y 0xDF08B4 (0x52F80, sin-based; mode 0xDF08BC:
            1 = x only, 2 = y only, 3 = both with x times 0.4 (0x1A7044))
 ox = trunc(sx) + trunc(qx)                                           cvttps2dq: toward zero
 F822 == 1 (story page):  oy = trunc(sy) + trunc(qy)
@@ -394,7 +394,16 @@ All with `PYTHONPATH=tools`, `.venv/Scripts/python.exe`, game folder read-only.
   list 0x1E (VA 0x55540..0x555B9), and 0xDA780 multiplies every vertex alpha of the list by it
   (section 2.2). So T (above 0.5) and the window fade A also fade the fill and the outline of
   the page text as a whole; the outline additionally keeps its own `2 max(0, T - 0.5)` factor
-  from the block draw [E; found while tracing, not emulated with T < 1].
+  from the block draw [E; found while tracing, not emulated with T < 1]. Re-read on 2026-12-29
+  (textbox.md 3.1 and 8.2 are corrected since):
+  the branch is `cmp word [flags + 0x66C], 1` (F822) at VA 0x554F1 with `jne 0x55565`; with
+  F822 != 1 the word is `trunc(256 x HUD alpha x window fade)`, without T. The block draws of
+  the page (VA 0x559D5, 0x560DD) take their alpha from `[rbp - 0x7C]`, which is 1 or the dim of
+  an earlier message; nothing between VA 0x55CB0 and 0x560DD reads the window fade or the HUD
+  alpha. The window picture list 0x1D gets the same word (VA 0x551F9..0x55809: the same
+  arithmetic, edi = 0x1D, scale (1, 1)), and its record is skipped while F1103 != 0: the checks
+  at VA 0x550F7 (falls through), 0x551D9 and 0x55294 (both `jne`) go to 0x55107, past it. The port applies the word per vertex to the page
+  text, the name plate and the window picture (`MessageWindow.PageListAlpha`, `NestedAlpha`).
 
 ### Errata for system_flow.md
 
@@ -439,8 +448,8 @@ All with `PYTHONPATH=tools`, `.venv/Scripts/python.exe`, game folder read-only.
    the movie's renderer.
 5. Draw order [E]: the parent list receives the window list 0x1D, then the choice screen 0xA6E10
    (vignette, choice lines), then the type 9 record of list 0x1E. The page text is therefore
-   drawn after (over) the choice vignette; system_flow 5.3 / 5.5 describe the vignette as dimming
-   the page text. Whether the page text alpha is lowered during choices by another path was not
-   checked [H].
+   drawn after (over) the choice vignette. system_flow 5.3 / 5.5 described the vignette as dimming
+   the page text; they give this order now, and the port draws in it since package K59. Whether
+   the page text alpha is lowered during choices by another path was not checked [H].
 6. 0x5CBF0 draws 14 script objects (0xDF1830, stride 0x134) through lists 0x50 + k with the nested
    scale (1.0, 0.93333) (= 448 / 480, 0x200C80); not text, noted for the layer port.

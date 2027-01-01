@@ -52,32 +52,35 @@ public sealed class NamePlateTests(ITestOutputHelper output)
         host.Vars.SetF(1103, 0);
         List<DrawCmd> with = GlyphQuads(FirstChoiceRig.Frame(host, ref n));
 
-        // four glyphs, outline and fill each, come first (the plate is drawn before the messages)
+        // four glyphs, outline and fill each; the choice screen is drawn first (package K59), then the plate, then the messages
         int plateQuads = with.Count - without.Count;
         Assert.Equal(8, plateQuads);
+        using JsonDocument doc = GoldenData.Json("choice_oracle.json");
+        int pageQuads = doc.RootElement.GetProperty("en").GetProperty("page_quads").GetArrayLength();
+        int choiceQuads = without.Count - pageQuads;
+        Assert.True(choiceQuads > 0, "the choice lines are drawn");
 
         // the plate sits at the origin of the current message (x 30 in English, y of the last page message), 0.5 / 3 text scale: 0.5 px per texel in x
         PageMessage last = host.PageMessages[^1];
         (double X, double Y)[] origins = MessageWindow.PagePositions(host.PageMessages.Select(m => m.Block).ToList(), Language.En, host.PageMessages.Select(m => m.Blank).ToList(), host.PageMessages.Select(m => m.ScaleY).ToList());
         double originY = origins[^1].Y;
-        DrawCmd first = with[0];
+        DrawCmd first = with[choiceQuads];
         Assert.InRange(first.V0.X, 30 * 3.0, (30 * 3.0) + 12);
         Assert.InRange(first.V0.Y, (originY * GameHost.PageScaleY) - 0.01, (originY * GameHost.PageScaleY) + 40);
         double pageSize = first.Texture.B == 0 ? 256.0 : 1024.0;
         double pxPerTexelX = (first.V1.X - first.V0.X) / ((first.V1.U - first.V0.U) * pageSize);
         Assert.InRange(pxPerTexelX, 0.49, 0.51);
 
-        // the messages before the current one do not move; the current one moves down by 0 + 14 units (a one-line plate); the choice lines (drawn after the page, on
+        // the messages before the current one do not move; the current one moves down by 0 + 14 units (a one-line plate); the choice lines (drawn before the page, on
         // their own canvas) follow the click icon, which moved with the message
-        using JsonDocument doc = GoldenData.Json("choice_oracle.json");
-        int pageQuads = doc.RootElement.GetProperty("en").GetProperty("page_quads").GetArrayLength();
         double shift = 14 * GameHost.PageScaleY;
         double choiceShift = 14 * GameHost.ChoiceScaleY;
         int moved = 0;
         for (int i = 0; i < without.Count; i++)
         {
-            double d = with[plateQuads + i].V0.Y - without[i].V0.Y;
-            if (i >= pageQuads)
+            bool choice = i < choiceQuads;
+            double d = with[choice ? i : plateQuads + i].V0.Y - without[i].V0.Y;
+            if (choice)
             {
                 Assert.Equal(choiceShift, d, 0.01);
             }
